@@ -13,7 +13,8 @@ import csv
 import sys
 import traceback
 from bokeh import plotting
-from bokeh.models import HoverTool, PanTool, ResetTool, WheelZoomTool, CheckboxGroup, CheckboxButtonGroup, CustomJS, Legend, LegendItem, Label, ColumnDataSource, Div, InlineStyleSheet
+from bokeh.document import Document
+from bokeh.models import HoverTool, PanTool, ResetTool, WheelZoomTool, CheckboxGroup, CheckboxButtonGroup, CustomJS, CustomJSHover, Legend, LegendItem, Label, ColumnDataSource, Div, InlineStyleSheet
 from bokeh.layouts import row, column
 from bokeh.palettes import Category10, Category20, Category20b, Category20c
 import glob
@@ -1140,6 +1141,7 @@ LOG_CATEGORIES = ["minor", "major", "read", "write", "connection", "request",
 LOG_CATEGORIES_HIDDEN_BY_DEFAULT = {"case mix-up warnings", "other warnings"}
 _DEFAULT_ACTIVE = {c for c in LOG_CATEGORIES if c not in LOG_CATEGORIES_HIDDEN_BY_DEFAULT}
 _DEFAULT_ACTIVE_IDX = [i for i, c in enumerate(LOG_CATEGORIES) if c in _DEFAULT_ACTIVE]
+_CATEGORY_INDEX = {c: i for i, c in enumerate(LOG_CATEGORIES)}
 
 # Optional GeoDMS tags emitted right after the "[<thread>]" marker: a severity
 # char in . ! C W E F D N and/or a bracketed MsgCategory name.
@@ -1205,8 +1207,8 @@ def classify_and_clean(line):
 
 def split_log_text_to_cat_lines(text:str):
     """Split a concatenated tooltip text ("line1<br>line2<br>...") into a list
-    of [bucket, display_line] pairs (display without its trailing <br> and
-    without the severity/category tags)."""
+    of [bucket, display_line] pairs (display without its trailing <br> and line
+    end, and without the severity/category tags)."""
     if not text:
         return []
     out = []
@@ -1214,23 +1216,8 @@ def split_log_text_to_cat_lines(text:str):
         if not p.strip():
             continue
         bucket, display = classify_and_clean(p)
-        out.append([bucket, display])
+        out.append([bucket, display.rstrip()])
     return out
-
-def render_cat_lines(cat_lines, active, max_lines=50):
-    """Join the [cat, line] pairs whose category is in `active` into tooltip
-    HTML, capped at max_lines with a trailing ellipsis marker. Mirrors the
-    JavaScript rebuild in the CheckboxGroup callback so initial and toggled
-    states stay identical."""
-    out = []
-    for cat, line in cat_lines:
-        if cat not in active:
-            continue
-        if len(out) >= max_lines:
-            out.append("...")
-            break
-        out.append(line)
-    return "<br>".join(out) + "<br>" if out else ""
 
 # Graph order (issue #13/#5): most decision-relevant first. Memory is the
 # prime regression risk (leaks / OOM), then CPU load (utilisation), then total
@@ -1250,7 +1237,14 @@ def VisualizeExperiments(experiments, show_figure:bool=True, vgroups=_DEFAULT_VG
     # coordinates carry no information for the reader (issue #13). The tooltip is
     # attached to the scatter log-points only; the continuous lines get no hover
     # at all (so they never show Bokeh's "???" missing-field marker either).
-    tool_tips = """
+    # Bokeh HTML-escapes a field value in a tooltip, so the log lines are joined
+    # with newlines, which `white-space: pre-line` breaks.
+    log_tool_tips = """
+    <div style="max-width: 900px; white-space: normal;">
+        <span style="font-size: 12px; white-space: pre-line;">@cat_lines{custom}</span>
+    </div>
+    """
+    alloc_tool_tips = """
     <div style="max-width: 900px; white-space: normal;">
         <span style="font-size: 12px;">@text</span>
     </div>
@@ -1308,25 +1302,39 @@ def VisualizeExperiments(experiments, show_figure:bool=True, vgroups=_DEFAULT_VG
                     for i in range(len(exp.result["log_alloc"]["dtime"])):
                         exp_ds_alloc["text"].append(f"A: {exp.result['log_alloc']['allocated'][i]}, R: {exp.result['log_alloc']['reserved'][i]}, F: {exp.result['log_alloc']['freed'][i]}, U: {exp.result['log_alloc']['uncommitted'][i]}")
 
-        # Give the continuous line source a (blank) `text` column so hovering a
-        # line point no longer shows Bokeh's missing-field placeholder "???"
-        # (issue #13). The "x: .., y: .." coordinate read-out is unaffected.
-        exp_ds_graphs["text"] = [""] * len(exp_ds_graphs["time"])
-
-        # Tag each tooltip log line with a category and wrap the log source in a
-        # ColumnDataSource shared across every figure, so the CheckboxGroup
-        # callback can rebuild the visible `text` from the ticked categories
-        # (issue #13). Categories are derived from the text, so historical .bin
-        # results -- pickled before this feature -- filter too.
+        # Tag each tooltip log line with the index of its category in
+        # LOG_CATEGORIES, so the hover formatter can keep the ticked ones
+        # (issue #13). The log text is stored once, as these pairs: a rendered
+        # `text` column next to them stored it twice. Categories are derived
+        # from the text, so historical .bin results -- pickled before this
+        # feature -- filter too.
         if "text" in exp_ds_logs:
-            cat_lines = [split_log_text_to_cat_lines(t) for t in exp_ds_logs["text"]]
-            exp_ds_logs["cat_lines"] = cat_lines
-            exp_ds_logs["text"] = [render_cat_lines(cl, _DEFAULT_ACTIVE) for cl in cat_lines]
+            exp_ds_logs["cat_lines"] = [[[_CATEGORY_INDEX[cat], line] for cat, line in split_log_text_to_cat_lines(text)]
+                                        for text in exp_ds_logs.pop("text")]
             log_cds = ColumnDataSource(exp_ds_logs)
             log_sources.append(log_cds)
-            exps_ds.append([exp_ds_graphs, log_cds, exp_ds_alloc])
         else:
-            exps_ds.append([exp_ds_graphs, exp_ds_logs, exp_ds_alloc])
+            log_cds = exp_ds_logs
+        # One ColumnDataSource per series, shared by every figure: a plain dict
+        # passed as `source` is copied into a source of its own per glyph, which
+        # put each experiment's samples in the page once per figure.
+        exps_ds.append([ColumnDataSource(exp_ds_graphs), log_cds, ColumnDataSource(exp_ds_alloc)])
+
+    # Issue #13: log-category filter for the hover tooltips. The formatter reads
+    # the ticked categories each time it builds a tooltip, so the static HTML
+    # needs no server and a toggle no callback.
+    if log_sources:
+        checkbox = CheckboxGroup(labels=LOG_CATEGORIES, active=list(_DEFAULT_ACTIVE_IDX))
+        log_lines_formatter = CustomJSHover(args=dict(checkbox=checkbox, max_lines=50), code="""
+            const active = new Set(checkbox.active);
+            const out = [];
+            for (const [cat, line] of value) {
+                if (!active.has(cat)) { continue; }
+                if (out.length >= max_lines) { out.push('...'); break; }
+                out.push(line);
+            }
+            return out.join('\\n');
+        """)
         
     for ii, vgroup in enumerate(vgroups):
         title = vgroupToTitle(vgroup)
@@ -1339,9 +1347,10 @@ def VisualizeExperiments(experiments, show_figure:bool=True, vgroups=_DEFAULT_VG
         else:
             p = plotting.figure(width=2000, height=500, y_range=(vgroup[1][0], vgroup[1][1]), tools=base_tools, title=title)
 
-        # Collect per-figure renderers so hover can be scoped: scatter/log
-        # points get the @text tooltip, continuous lines get coords only.
-        scatter_renderers = []
+        # Collect per-figure renderers so hover can be scoped: log points get the
+        # log-line tooltip, allocator points their @text, continuous lines none.
+        log_renderers = []
+        alloc_renderers = []
         line_renderers = []
 
         # Track failed-profiler experiments per figure so we can overlay a
@@ -1368,23 +1377,26 @@ def VisualizeExperiments(experiments, show_figure:bool=True, vgroups=_DEFAULT_VG
                 line_renderers.append(add_renderer(i,p.line('time', vgroup[0][0], color=color, line_dash="4 4", source=exps_ds[i][0])))
                 line_renderers.append(add_renderer(i,p.line('time', vgroup[0][1], color=color, source=exps_ds[i][0])))
                 if ExpHasLogAvailable(exp, vgroup[0][0]):
-                    scatter_renderers.append(add_renderer(i,p.scatter('time', vgroup[0][1], size=5, color=color, source=exps_ds[i][1])))
+                    log_renderers.append(add_renderer(i,p.scatter('time', vgroup[0][1], size=5, color=color, source=exps_ds[i][1])))
 
                 if exps_ds[i][2]: # allocation log was available
                     line_renderers.append(add_renderer(i,p.line('time', "allocated", color=color, line_dash="4 4", source=exps_ds[i][2])))
-                    scatter_renderers.append(add_renderer(i,p.scatter('time', 'allocated', marker='triangle', size=7, fill_color=color, line_color=color, source=exps_ds[i][2])))
+                    alloc_renderers.append(add_renderer(i,p.scatter('time', 'allocated', marker='triangle', size=7, fill_color=color, line_color=color, source=exps_ds[i][2])))
             else:
                 line_renderers.append(add_renderer(i,p.line('time', vgroup[0],            color=color, source=exps_ds[i][0])))
                 if ExpHasLogAvailable(exp, vgroup[0]):
-                    scatter_renderers.append(add_renderer(i,p.scatter('time', vgroup[0], size=5, color=color, source=exps_ds[i][1])))
+                    log_renderers.append(add_renderer(i,p.scatter('time', vgroup[0], size=5, color=color, source=exps_ds[i][1])))
             if vgroup[0]=="vms": # allocator log only added to committed memory figure
                 line_renderers.append(add_renderer(i,p.line('time', "allocated", color=color, line_dash="4 4", source=exps_ds[i][2])))
-                scatter_renderers.append(add_renderer(i,p.scatter('time', 'allocated', marker='triangle', size=7, fill_color=color, line_color=color, source=exps_ds[i][2])))
+                alloc_renderers.append(add_renderer(i,p.scatter('time', 'allocated', marker='triangle', size=7, fill_color=color, line_color=color, source=exps_ds[i][2])))
 
-        # Hover only on the scatter log-points (they carry @text); the lines
-        # (line_renderers) intentionally get no hover -- coordinates are not
-        # informative and a line hover would only show the "???" marker.
-        p.add_tools(HoverTool(renderers=scatter_renderers, tooltips=tool_tips))
+        # Hover only on the scatter points; the lines (line_renderers)
+        # intentionally get no hover -- coordinates are not informative and a
+        # line hover would only show the "???" marker.
+        if log_renderers:
+            p.add_tools(HoverTool(renderers=log_renderers, tooltips=log_tool_tips, formatters={"@cat_lines": log_lines_formatter}))
+        if alloc_renderers:
+            p.add_tools(HoverTool(renderers=alloc_renderers, tooltips=alloc_tool_tips))
 
         p.xaxis.axis_label = 'time (s)'
         #p.xaxis.axis_label_text_font_size = '15px'
@@ -1437,10 +1449,11 @@ def VisualizeExperiments(experiments, show_figure:bool=True, vgroups=_DEFAULT_VG
     dum_fig.renderers += renderers
     dum_fig.x_range.end = 1001
     dum_fig.x_range.start = 1000
-    dum_fig.add_layout(Legend(click_policy='hide', border_line_alpha=0, items=legend_items,
-                              location="top_left", glyph_height=16, label_height=16,
-                              spacing=3, padding=2, margin=0,
-                              label_text_font_size='12px'))
+    version_legend = Legend(click_policy='hide', border_line_alpha=0, items=legend_items,
+                            location="top_left", glyph_height=16, label_height=16,
+                            spacing=3, padding=2, margin=0,
+                            label_text_font_size='12px')
+    dum_fig.add_layout(version_legend)
 
     output_fn = f"{experiments[0].experiment_folder}/compare.html"
     print(f"Storing experiments interactive figure in {output_fn}")
@@ -1459,33 +1472,7 @@ def VisualizeExperiments(experiments, show_figure:bool=True, vgroups=_DEFAULT_VG
         "Use the legend to show/hide a version, and the checkboxes to filter "
         "log categories shown in the tooltips.</div>"))
 
-    # Issue #13: log-category filter for the hover tooltips. The CheckboxGroup's
-    # CustomJS rebuilds every log source's `text` column from the ticked
-    # categories and re-emits, so the static HTML stays fully client-side (no
-    # server needed). Mirrors render_cat_lines() so initial == toggled state.
     if log_sources:
-        checkbox = CheckboxGroup(labels=LOG_CATEGORIES, active=list(_DEFAULT_ACTIVE_IDX))
-        checkbox.js_on_change('active', CustomJS(
-            args=dict(sources=log_sources, cats=LOG_CATEGORIES, max_lines=50),
-            code="""
-            const active = new Set(cb_obj.active.map(i => cats[i]));
-            for (const src of sources) {
-                const cl = src.data['cat_lines'];
-                const txt = src.data['text'];
-                if (!cl) { continue; }
-                for (let i = 0; i < cl.length; i++) {
-                    const pairs = cl[i] || [];
-                    const out = [];
-                    for (let j = 0; j < pairs.length; j++) {
-                        if (!active.has(pairs[j][0])) { continue; }
-                        if (out.length >= max_lines) { out.push('...'); break; }
-                        out.push(pairs[j][1]);
-                    }
-                    txt[i] = out.length ? out.join('<br>') + '<br>' : '';
-                }
-                src.change.emit();
-            }
-        """))
         filters = column(
             Div(text="<b>Show log categories in tooltips</b><br>(unchecked = hidden):"),
             checkbox,
@@ -1503,6 +1490,14 @@ def VisualizeExperiments(experiments, show_figure:bool=True, vgroups=_DEFAULT_VG
         header = dum_fig
 
     layout = column(title_div, header, grid)
+
+    # The legend paints its colour marks with the renderer views of dum_fig.
+    # Since the series sources are shared by every figure, its first paint can
+    # come before those views have their data, and nothing repaints it after:
+    # the version list then shows no marks. Repaint it once the page is ready.
+    doc = Document()
+    doc.add_root(layout)
+    doc.js_on_event("document_ready", CustomJS(args=dict(legend=version_legend), code="legend.change.emit()"))
 
     plotting.output_file(output_fn)
     plotting.save(layout)
