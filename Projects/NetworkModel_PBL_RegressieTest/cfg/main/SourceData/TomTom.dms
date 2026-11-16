@@ -136,7 +136,9 @@ container TomTom
 
 				parameter<string> DirCmd            := Replace(DirCmdOrgMD, '/', '\\') + ' & ' + Replace(DirCmdOrgHeader, '/', '\\') + ' & ' + Replace(DirCmdOrgDir, '/', '\\') + ' /B /S';
 				parameter<string> NewLine           : ['\n'];
-				parameter<uint32> writeObjectList   := exec_ec(ComSpec, '/c ' + DirCmd, Expand(., '%LocalDataProjDir%'));
+				// Geen werkmap: het commando maakt %LocalDataProjDir%/TomTom zelf aan met MD en schrijft met een absoluut pad.
+				// Een map die nog niet bestaat, is voor exec_ec vanaf GeoDMS 20.29.0 een fout (ObjectVision/GeoDMS#1361).
+				parameter<uint32> writeObjectList   := exec_ec(ComSpec, '/c ' + DirCmd, '');
 			}
 			
 			unit<uint32> Files 
