@@ -2,7 +2,7 @@
 # unit_linux.sh — Linux equivalent of unit_flagged.bat
 # Runs the full GeoDMS unit test suite using a CMake Linux build.
 #
-# Usage: bash unit_linux.sh [linux-x64-debug|linux-x64-release] [flag1] [flag2] [flag3]
+# Usage: bash unit_linux.sh [linux-x64-debug|linux-x64-release|linux-x64-ubsan] [flag1] [flag2] [flag3]
 #
 # Environment:
 #   GEODMS_ROOT       path to the GeoDMS repository (set by TestLinux*.sh)

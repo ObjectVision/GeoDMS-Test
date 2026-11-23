@@ -3,7 +3,7 @@
 # Sets GEODMS_RUN_PATH and GEODMS_GUI_QT_PATH based on the build config.
 #
 # Usage: source generic/set_geodms_platform.sh <config>
-# Config: linux-x64-debug | linux-x64-release
+# Config: linux-x64-debug | linux-x64-release | linux-x64-ubsan
 #
 # Requires GEODMS_ROOT to be set (the GeoDMS repository root).
 
@@ -14,16 +14,14 @@ if [[ -z "${GEODMS_ROOT:-}" ]]; then
     return 1
 fi
 
+# linux-x64-ubsan is linux-x64-release with gcc's undefined-behaviour checks (ObjectVision/GeoDMS#1385).
 case "$_config" in
-    linux-x64-debug)
-        GEODMS_BIN="$GEODMS_ROOT/build/linux-x64-debug/bin"
-        ;;
-    linux-x64-release)
-        GEODMS_BIN="$GEODMS_ROOT/build/linux-x64-release/bin"
+    linux-x64-debug|linux-x64-release|linux-x64-ubsan)
+        GEODMS_BIN="$GEODMS_ROOT/build/$_config/bin"
         ;;
     *)
         echo "ERROR: unknown config '$_config'." >&2
-        echo "       Valid values: linux-x64-debug, linux-x64-release" >&2
+        echo "       Valid values: linux-x64-debug, linux-x64-release, linux-x64-ubsan" >&2
         return 1
         ;;
 esac
