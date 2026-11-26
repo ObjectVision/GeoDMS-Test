@@ -66,8 +66,11 @@ across GeoDMS versions. Entry point: `batch/full.py`.
 
 - **Commits bundelen**: commit per logische mijlpaal, niet per prompt/iteratie;
   vormgevings- en feedbackrondes samenvoegen tot één commit.
-- **GitHub-issues zonder attributievoettekst** ("Generated with Claude Code")
-  — de Co-Authored-By-regel in gitcommits blijft wel.
+- GitHub-issues krijgen geen attributievoettekst ("Generated with Claude Code").
+  Een gitcommit krijgt de regel `Co-Authored-By: Claude <model>`, zonder e-mailadres,
+  alleen als Claude een substantieel deel van de wijziging zelf schreef, en niet
+  alleen een paar regels die de gebruiker letterlijk aangaf. Schreef Claude alleen
+  de commitboodschap, dan komt die regel er niet in.
 - Rapportcellen tonen alleen run-uitslagen (tellingen, `FAILING (n): …`,
   skip-samenvatting) — geen testopzet-metrieken zoals documentatiedekking;
   die staan in `t010_operator_coverage.txt` en op de wiki-werklijst.
