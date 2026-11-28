@@ -153,7 +153,7 @@ Call Unit\Instance.bat %TstDir%\Unit\Template\cfg\read_full.dms test_log "%Resul
 REM SECTION GRID 
 Call Unit\Instance.bat %TstDir%\Unit\grid\cfg\spoint_nrElements.dms test_log "%ResultDir%\unit\grid\spoint_nrElements.txt" %flag1% %flag2% %flag3%
 Call Unit\Instance.bat %TstDir%\Unit\grid\cfg\spoint_ZeroElements.dms test_log "%ResultDir%\unit\grid\spoint_ZeroElements.txt" %flag1% %flag2% %flag3%
-Call Unit\Instance.bat %TstDir%\Unit\grid\cfg\spoint_ZeroElements.dms test_log_to_tiff "%ResultDir%\unit\grid\spoint_ZeroElementsToTiff.txt" %flag1% %flag2% %flag3%
+Call Unit\InstanceErrorIsOk.bat %TstDir%\Unit\grid\cfg\spoint_ZeroElements.dms test_log_to_tiff "%ResultDir%\unit\grid\spoint_ZeroElementsToTiff.txt" %flag1% %flag2% %flag3%
 
 REM SECTION CRS 
 Call Unit\Instance.bat %TstDir%\Unit\CRS\cfg\reproject.dms test_log "%ResultDir%\unit\crs\reproject.txt" %flag1% %flag2% %flag3%

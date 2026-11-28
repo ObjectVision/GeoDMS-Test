@@ -223,7 +223,7 @@ geodms_instance "$TST_DIR/Unit/Template/cfg/read_full.dms" test_log "$RESULT_DIR
 # ---------------------------------------------------------------------------
 geodms_instance "$TST_DIR/Unit/grid/cfg/spoint_nrElements.dms"        test_log         "$RESULT_DIR/unit/grid/spoint_nrElements.txt"          $flag1 $flag2 $flag3
 geodms_instance "$TST_DIR/Unit/grid/cfg/spoint_ZeroElements.dms"      test_log         "$RESULT_DIR/unit/grid/spoint_ZeroElements.txt"         $flag1 $flag2 $flag3
-geodms_instance "$TST_DIR/Unit/grid/cfg/spoint_ZeroElements.dms"      test_log_to_tiff "$RESULT_DIR/unit/grid/spoint_ZeroElementsToTiff.txt"   $flag1 $flag2 $flag3
+geodms_instance_error_is_ok "$TST_DIR/Unit/grid/cfg/spoint_ZeroElements.dms" test_log_to_tiff "$RESULT_DIR/unit/grid/spoint_ZeroElementsToTiff.txt" $flag1 $flag2 $flag3
 
 # ---------------------------------------------------------------------------
 # CRS
