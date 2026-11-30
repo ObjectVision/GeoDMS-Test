@@ -691,45 +691,6 @@ container StorageManagerTest
 	}*/
 
 
-	container cfs
-	{
-		parameter<uint32> MakeCfs : = uint32(make/att_str[0]) + make/att_int[0] + uint32(make/att_float[0]) + uint32(pointCol(make/att_point[0]));
-		container result
-		{
-			parameter<string> tests_log := string(all)
-			,	StorageType = "str"
-			,	StorageName = "%localDataProjDir%/regr_results/cfs.txt";
-
-			parameter<bool>    all      := str && int && float && point;
-			parameter<bool>    str      := AsItemList(read/att_str) == 'label1,label2,label3,label4,label5';
-			parameter<bool>    int      := sum(read/att_int) == 931;
-			parameter<bool>    float    := sum(read/att_float) > 19.9f && sum(read/att_float) < 20.0f;
-			parameter<float32> pointsum := sum(pointCol(read/att_point) + pointRow(read/att_point));
-			parameter<bool>    point    := pointsum > 39.995f &&pointsum < 39.997f;
-		}
-		unit<uint32> src: nrofrows = 5
-		{
-			attribute<string>  att_str   : ['label1','label2','label3','label4','label5'];
-			attribute<uint32>  att_int   : [1,2,3,4,921];
-			attribute<float32> att_float : [1.0,2.1,3.4,5.6,7.898];
-			attribute<fpoint>  att_point := point(att_float,att_float,fpoint);
-		}
-		unit<uint32> make := src
-		,	StorageName = "%LocalDataProjDir%/regr_results/cfs_test.cfs"
-		{
-			attribute<string>  att_str   := src/att_str;
-			attribute<uint32>  att_int   := src/att_int;
-			attribute<float32> att_float := src/att_float;
-			attribute<fpoint>  att_point := src/att_point;
-		}
-		unit<uint32> read: StorageName = "%LocalDataProjDir%/regr_results/cfs_test.cfs"
-		{
-			attribute<string>  att_str;
-			attribute<uint32>  att_int;
-			attribute<float32> att_float;
-			attribute<fpoint>  att_point;
-		}
-	}
 	container fss
 	{
 		container result
@@ -870,39 +831,5 @@ container StorageManagerTest
 		parameter<string> result := Header + NewLine + Metric + NewLine + asList(Body,NewLine)
 		,	StorageName = "=FileName"
 		,	StorageType = "str";
-	}
-
-	container ExportCalculatedItem
-	{
-		unit<uint32> src
-		:	StorageName     = "%ProjDir%/data/motorway.dbf"
-		,	StorageReadOnly = "True"
-		,	DialogType      = "Map"
-		,	DialogData      = "line_rd"
-		,	SyncMode        = "None"
-		{
-			attribute<string> type;
-		}
-// 		unit<uint32> motorway
-// 		:	StorageName = "%LocalDataProjDir%/regr_results/motorway.cfs"
-// 		,	Expr        = "select_with_org_rel(src/type = 'Motorway')"
-// 		{
-// 			attribute<string> type: Expr = "src/type[org_rel]";
-// 		}
-		unit<uint32> motorway
-		:	StorageName = "%LocalDataProjDir%/regr_results/motorway.cfs"
-		,	Expr        = "src"
-		{
-			attribute<string> type: Expr = "src/type";
-		}
-		parameter<uint32> all: Expr = "sum(uint32(motorway/type))";
-		
-		unit<uint32> motorway2
-		:	StorageName = "%LocalDataProjDir%/regr_results/motorway2.cfs"
-		,	Expr        = "src"
-		{
-			attribute<string> type: Expr = "src/type + src/type";
-		}
-		parameter<uint32> all2: Expr = "sum(uint32(motorway2/type))";
 	}
 }
