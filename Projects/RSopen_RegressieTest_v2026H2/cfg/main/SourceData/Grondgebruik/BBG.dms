@@ -1,0 +1,55 @@
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+//
+// Dit is RSOpen, de open source versie van het model RuimteScanner. Het scipt wordt uitgegeven onder GNU-GPL licentie.
+//
+// RSOpen is ontwikkeld door PBL Planbureau voor de Leefomgeving, i.s.m Object Vision, VU Vrije Universiteit Amsterdam en Deltares
+// Opdrachtgever/ontwikkelaar PBL: Bas van Bemmel (Bas.vanBemmel@pbl.nl)
+// Contactpersoon/ontwikkelaar Object Vision: Jip Claassens (jclaassens@objectvision.nl)
+// Contactpersoon/ontwikkelaar Deltares: Bart Rijken (bart.rijken@deltares.nl)
+//
+// Leest het Bestand Bodemgebruik van het CBS in, met de koppeling aan de CBS-klassen. De vergridding die het
+// model eruit afleidt staat in BaseData/Grondgebruik/BBG (#440).
+//
+// Onderdeel: SourceData: grondgebruik
+// Herkomst: data BBG (Bestand Bodemgebruik) (BBG_Year 2022; CBS (mutatiebestand 1996–2017 en NBBG2022)); kennis
+//   en rekenregels: geen rekenregels; inlezen en koppelen aan de klassen
+//
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+container BBG
+{
+	container BBG_2022
+	:	StorageName     = "='%RSo_DataDir%/Grondgebruik/BBG/CBS_Mutatiebestand_NBBG2022_v1_def_z3d.gpkg'"
+	,	StorageType     = "gdal.vect"
+	,	StorageReadOnly = "True"
+	,	URL             = "https://geodata.cbs.nl/files/Bodemgebruik/NBBG2022/"
+	, 	Source          = "export in QGIS zonder z-dimensie en enkel de undissolved laag"
+	, 	DialogData      = "rdc_meter";
+
+	unit<UInt32> BBG_Reeks_1996_2017
+	:	StorageName     = "='%RSo_DataDir%/Grondgebruik/BBG/CBS_MutatiebestandBBG1996_2017_v1.gpkg'"
+	,	StorageType     = "gdal.vect"
+	,	StorageReadOnly = "True"
+	,	Source          = "https://geoData.cbs.nl/files/Bodemgebruik/BBG2017/CBS_MutatiebestandBBG1996_2017_v1_GPKG.zip"
+	{
+		attribute<rdc_meter> geometry (poly);
+		attribute<rdc_meter> geometry_simpl (poly) := dms_buffer_multi_polygon(geometry, 1d, 4b);
+
+		attribute<Grondgebruik/CBS2010Klasse> CBSKlasse_rel_1996 := Grondgebruik/CBS2010KlasseEK/CBSKlasseNr[value(BG96, Grondgebruik/CBS2010KlasseEK)]; //alle jaren tbv Verblijfsrec claims door trendanlayse
+		attribute<Grondgebruik/CBS2010Klasse> CBSKlasse_rel_2000 := Grondgebruik/CBS2010KlasseEK/CBSKlasseNr[value(BG00, Grondgebruik/CBS2010KlasseEK)];
+		attribute<Grondgebruik/CBS2010Klasse> CBSKlasse_rel_2003 := Grondgebruik/CBS2010KlasseEK/CBSKlasseNr[value(BG03, Grondgebruik/CBS2010KlasseEK)];
+		attribute<Grondgebruik/CBS2010Klasse> CBSKlasse_rel_2006 := Grondgebruik/CBS2010KlasseEK/CBSKlasseNr[value(BG06, Grondgebruik/CBS2010KlasseEK)];
+		attribute<Grondgebruik/CBS2010Klasse> CBSKlasse_rel_2008 := Grondgebruik/CBS2010KlasseEK/CBSKlasseNr[value(BG08, Grondgebruik/CBS2010KlasseEK)];
+		attribute<Grondgebruik/CBS2010Klasse> CBSKlasse_rel_2010 := Grondgebruik/CBS2010KlasseEK/CBSKlasseNr[value(BG10, Grondgebruik/CBS2010KlasseEK)];
+		attribute<Grondgebruik/CBS2010Klasse> CBSKlasse_rel_2012 := Grondgebruik/CBS2010KlasseEK/CBSKlasseNr[value(BG12, Grondgebruik/CBS2010KlasseEK)]; //tbv banen suitability. Want coeff berekend met 2012 BBG Data
+		attribute<Grondgebruik/CBS2010Klasse> CBSKlasse_rel_2015 := Grondgebruik/CBS2010KlasseEK/CBSKlasseNr[value(BG15, Grondgebruik/CBS2010KlasseEK)];
+		attribute<Grondgebruik/CBS2010Klasse> CBSKlasse_rel_2017 := Grondgebruik/CBS2010KlasseEK/CBSKlasseNr[value(BG17, Grondgebruik/CBS2010KlasseEK)];
+	}
+	
+	unit<uint32> src := ='BBG_'+Modelparameters/BBG_year+'/CBS_Mutatiebestand_NBBG2022_v1_def_undissolved'
+	{
+		attribute<rdc_meter> geometry_simpl (poly) := geos_simplify_multi_polygon(geometry, 1d);
+		attribute<Grondgebruik/CBS2020Klasse> CBSKlasse_rel_2020 := Classifications/Grondgebruik/CBS2020KlasseEK/CBSKlasseNr[value(NBBG20, Grondgebruik/CBS2020KlasseEK)];
+		attribute<Grondgebruik/CBS2020Klasse> CBSKlasse_rel_2022 := Classifications/Grondgebruik/CBS2020KlasseEK/CBSKlasseNr[value(NBBG22, Grondgebruik/CBS2020KlasseEK)];
+	}
+}

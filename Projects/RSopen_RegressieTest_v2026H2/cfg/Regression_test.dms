@@ -1,0 +1,115 @@
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+//
+// Dit is RSOpen, de open source versie van het model RuimteScanner. Het scipt wordt uitgegeven onder GNU-GPL licentie.
+//
+// RSOpen is ontwikkeld door PBL Planbureau voor de Leefomgeving, i.s.m Object Vision, VU Vrije Universiteit Amsterdam en Deltares
+// Opdrachtgever/ontwikkelaar PBL: Bas van Bemmel (Bas.vanBemmel@pbl.nl)
+// Contactpersoon/ontwikkelaar Object Vision: Jip Claassens (jclaassens@objectvision.nl)
+// Contactpersoon/ontwikkelaar Deltares: Bart Rijken (bart.rijken@deltares.nl)
+//
+// GeoDMS-Test t643: RSopen v2026.12 als regressietest. Deze root is cfg/main.dms met de includes naar ../main, plus de
+// container t643_RSopen met de kerngetallen die de test vergelijkt. De stappen staan in batch/full.py van GeoDMS-Test en
+// volgen de productieroute van batch/RunAllocatie.ps1 in RSopen: WriteBasedata Run1 tot en met Run3, de variantdata van BAU
+// in twee stappen en de allocatie per zichtjaar, elk in een eigen proces, met StandAllocatieOntkoppeld en
+// VariantDataOntkoppeld op TRUE. Wat de test afwijkt van v2026.12 staat in README.md naast cfg.
+//
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+container RSopen : IntegrityCheck = "=GeoDMSVersion() >= 20.24 ? 'TRUE' : 'Deze_error_geeft_aan_dat_je_een_nieuwere_GeoDMS_versie_moet_gebruiken'" //vanwege dms_buffer_multi_polygon, phasecontainer,
+{
+	#include <../main/Units.dms>
+	#include <../main/Geography.dms>
+	container geometries
+	: Descr = "De RD-unit waar de mmd-stores van BAG20_Xml2MMD uit de BAG-tools naar verwijzen; een mmd-dictionary noemt units buiten de store bij hun absolute pad, en die stores noemen /geometries/rdc. Gelijk aan Geography/rdc_meter, dus de coordinaten worden als RD-meters gelezen (#839)."
+	{
+		unit<DPoint> rdc    := /Geography/rdc_meter;
+		unit<IPoint> rdc_mm := /Geography/rdc_mm, Descr = "De millimetereenheid van de compacte stores van Xml2MMD (de VolledigeTabel van de BAG): de tussenversies noemen /geometries/rdc_mm, de definitieve stores /Geography/rdc_mm, en zo laden beide.";
+	}
+
+	#include <../main/ModelParameters.dms>
+	#include <../main/VariantParameters.dms>
+
+	#include <../main/Classifications.dms>
+	container CaseClassifications :=
+		for_each_ne(
+			VariantParameters/VariantK/name
+			,'Templates/Classificaties/CaseClassifications_T('+string(id(VariantParameters/VariantK))+'[uint8])'
+		);
+
+	#include <../main/PrivData.dms>
+	#include <../main/SourceData.dms>
+	#include <../main/BaseData.dms>
+
+	#include <../main/VariantData.dms>
+	#include <../main/Allocatie.dms>
+
+	#include <../main/Indicatoren.dms>
+	#include <../main/PostAllocAnalyses.dms>
+
+	#include <../main/Templates.dms>
+
+	#include <../main/Preflight.dms>
+
+	// Settings
+	#include <../main/ConfigSettings.dms>
+	#include <../main/ExportSettings.dms>
+
+	#include <../main/Diagnose.dms>
+	#include <../main/WritePrivData.dms>
+	#include <../main/WriteBaseData.dms>
+	#include <../main/WriteVariantData.dms>
+
+	container t643_RSopen : using = "Units"
+	, Descr = "De kerngetallen van de test: per jaar de woningen, de banen en de pandfootprint, en per zichtjaar het aantal cellen per sector in de stand. Leest alleen weggeschreven bestanden: de stand van het basisjaar uit BaseData en die van de zichtjaren uit de tifs van de allocatie, want Indicatoren/<casus>/Zichtjaren/<jaar>/Stand leest Stand_with_path. Draai deze stap daarom pas na de allocatie van het laatste zichtjaar, in een eigen proces."
+	{
+		parameter<string> TempDir                 := '%LocalDataDir%/Regression/log';
+		parameter<string> results_folder_filename := TempDir + '/results_folder.txt';
+		parameter<string> results_folder          : StorageName = "= results_folder_filename", StorageType = "str", Descr = "De resultatenmap van de lopende testrun; batch/full.py schrijft hem in results_folder.txt.";
+
+		Template Stand_T
+		{
+			container Stand;
+			parameter<String> Jaar_label;
+			///
+			parameter<Int32>  Woningen           := round(sum(float64(Stand/Aantal_Woningen_Totaal)));
+			parameter<Int32>  Banen              := round(sum(float64(Stand/Aantal_Banen_Totaal)));
+			parameter<Int32>  FootprintWonen_ha  := round(sum(float64(Stand/PandFootprint_Wonen)) / 10000d);
+			parameter<Int32>  FootprintWerken_ha := round(sum(float64(Stand/PandFootprint_Werken)) / 10000d);
+			parameter<Int32>  FootprintVR_ha     := round(sum(float64(Stand/PandFootprint_Verblijfsrecreatie)) / 10000d);
+			parameter<String> Json :=
+				   '{"name":"' + Jaar_label + ' Woningen","unit":"","value":'                         + string(Woningen)           + '}'
+				+ ',{"name":"' + Jaar_label + ' Banen","unit":"","value":'                            + string(Banen)              + '}'
+				+ ',{"name":"' + Jaar_label + ' Pand Footprint Wonen (ha)","unit":"","value":'         + string(FootprintWonen_ha)  + '}'
+				+ ',{"name":"' + Jaar_label + ' Pand Footprint Werken (ha)","unit":"","value":'        + string(FootprintWerken_ha) + '}'
+				+ ',{"name":"' + Jaar_label + ' Pand Footprint Verblijfsrecreatie (ha)","unit":"","value":' + string(FootprintVR_ha) + '}';
+		}
+
+		Template Zichtjaar_T
+		{
+			container Stand;
+			parameter<String> Jaar_label;
+			///
+			container Totalen := Stand_T(Stand, Jaar_label);
+			unit<UInt8> Sector := /Classifications/Actor/Sector
+			{
+				attribute<UInt64> Cellen := pcount(Stand/Sector_rel), Descr = "Het aantal cellen dat de stand van dit zichtjaar aan de sector toekent.";
+				attribute<String> Json   := '{"name":"' + Jaar_label + ' Cellen ' + name + '","unit":"","value":' + string(Cellen) + '}';
+			}
+			parameter<String> Json := Totalen/Json + ',' + AsList(Sector/Json, ',');
+		}
+
+		container Basisjaar := Stand_T(/Indicatoren/WLO_hoog_BAU/Basisjaar/Stand, 'Basisjaar');
+		container Y2040     := Zichtjaar_T(/Indicatoren/WLO_hoog_BAU/Zichtjaren/Y2040/Stand, '2040');
+		container Y2050     := Zichtjaar_T(/Indicatoren/WLO_hoog_BAU/Zichtjaren/Y2050/Stand, '2050');
+
+		parameter<string> result_json :=
+			'{"schema":2,"test":"t643","kind":"reference_comparison"'
+			+ ',"title":"RSopen v2026.12 (WLO hoog, BAU, alle zes sectoren, 2040 en 2050)"'
+			+ ',"compared":"RSopen basisjaar en zichtjaren: woningen, banen, pandfootprint en cellen per sector"'
+			+ ',"reference":{"source":"reference-file","compare":"scalar","path":"references.json:t643"}'
+			+ ',"metrics":[' + Basisjaar/Json + ',' + Y2040/Json + ',' + Y2050/Json + ']}'
+		,	StorageType = "str"
+		,	StorageName = "= results_folder + '/t643_4_RSopen_Uitkomsten.result.json'"
+		,	Descr = "De meting voor het rapport, op een eigen rij, zodat een uitkomstenstap die faalt rood wordt in plaats van te verdwijnen achter de rij van de allocatie.";
+	}
+}

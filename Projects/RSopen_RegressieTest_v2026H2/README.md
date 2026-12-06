@@ -1,0 +1,48 @@
+# RSopen v2026.12 regression test (t643)
+
+This project is RSopen, the open version of the RuimteScanner land use model (ObjectVision/RSopen), at tag v2026.12: commit 9081295e on main, the version of the accepted run of December 2026. GeoDMS-Test runs it as t643, next to t641 (RSopen 2025 H2) until t641 is retired.
+
+The test is meant to exercise all mechanics of the model for the whole of the Netherlands, so that the memory pressure of a national run is part of it, in a run of acceptable length. Plausible results are not the goal.
+
+## What the test changes against v2026.12
+
+| file | change | why |
+|---|---|---|
+| cfg/Regression_test.dms | the root of cfg/main.dms with its includes pointing to ../main, without the containers CommitChecks, WriteAllocatie and BatchOndersteuning, plus the container t643_RSopen with the measurement | the test requests its items here; the three containers are shortcuts for the GUI and the RSopen batch scripts |
+| cfg/main/ModelParameters.dms | Model_FinalYear 2050 instead of 2060 | two sight years, 2040 and 2050, so the second reads the state of the first from its tifs |
+| cfg/main/ModelParameters.dms | SectorAllocRegioTabel with all six sectors: Wonen and Werken per Stadregio, Pendelregio and Provincie as in the release, then Verblijfsrecreatie, Zon, Wind and Landbouw per Provincie; the later sequences of the Stadregio rows follow Default_NrOfIters instead of a fixed 5 | the release allocates only Wonen and Werken; Verblijfsrecreatie, Zon and Wind take their rows from the release's commented lines, Landbouw its row from the NL2120 branch |
+| cfg/main/ModelParameters/Advanced.dms | Default_NrOfIters 3 instead of 15 | covers the first iteration and the later ones, in which rejected cells leave the availability (IterVanafWaarWeAfgewezenCellenUitsluitenInAlloc is 1) |
+| cfg/main/Templates/Allocatie/IterSubsector_T_Wind.dms | the cut-off of wind falls back to 0 when the turbine sites in a region cannot meet its rest claim, as in the other sectors since ObjectVision/RSopen#593 | in v2026.12 that fallback is empty, so wind places nothing in such a region; the turbines of the base year are written off by 2050, the map of their year of commissioning is then empty and its IntegrityCheck fails |
+| cfg/main/Templates/Allocatie/IterSubsector_T_Wind/StempelProcedure.dms | RC_coords is declared arc instead of poly | points2sequence gives arc; GeoDMS 20.31 warns that the declaration differs and GeoDMS 21 will refuse it; only the bounds are used, so the result is the same |
+| cfg/main/Templates/VariantData_T/Wind_restricties/Statisch.dms, cfg/main/SourceData/Energie/Analysekaarten/RES_4_elektriciteit_infrastructuur.dms | the buffer around high-voltage lines takes the lines themselves instead of the 1 m strip geometry_simpl, which is removed | the strip is a polygon declared as arc and buffered with bg_buffer_linestring, which GeoDMS 21 will refuse; the buffer becomes about 1 m narrower |
+| cfg/main/Geography/CreateTiles.dms, cfg/main/Templates/BaseData/Zonneladder/Simplify_T.dms, cfg/main/SourceData/RegioIndelingen.dms, cfg/main/SourceData/Vastgoed/BAG/AfleidingPandtype.dms | points2polygon instead of points2sequence for the geometry declared poly: the tiles, the convex hull of the solar ladder, the bounding box of the Netherlands and the rectangles of the building type derivation | points2sequence gives arc, which GeoDMS 20.31 warns about and GeoDMS 21 will refuse; points2polygon assembles the same points in the same order as a polygon, so the result is the same |
+| cfg/main/ConfigSettings.dms | added; in RSopen this file is machine specific and not in git | default paths under %SourceDataDir%, which batch/full.py overrides per machine |
+
+## The steps
+
+batch/full.py runs the chain of the production script batch/RunAllocatie.ps1 of RSopen, every step in its own GeoDmsRun: a step reads files the previous step wrote, and GeoDMS binds a file it reads when it loads the config. StandAllocatieOntkoppeld and VariantDataOntkoppeld are TRUE in every step.
+
+A full run leaves t643 out: it runs only on request, with `-tests t643`, until it has run green on the test machine with its source data in place (`_ON_DEMAND_TESTS` in batch/full.py).
+
+| row | item | time (min) | peak commit (GB) |
+|---|---|---|---|
+| t643_1_RSopen_BaseData_Run1 | /WriteBasedata/Generate_Run1 | 3 | 30 |
+| t643_1_RSopen_BaseData_Run2 | /WriteBasedata/Generate_Run2 | 3 | 27 |
+| t643_1_RSopen_BaseData_Run3 | /WriteBasedata/Generate_Run3 | 11 | 50 |
+| t643_2_RSopen_VariantData_Run1 | /WriteVariantData/per_Variant/BAU/Generate_Run1 | 8 | 33 |
+| t643_2_RSopen_VariantData_Run2 | /WriteVariantData/per_Variant/BAU/Generate_Run2 | 10 | 66 |
+| t643_3_RSopen_Allocatie_Y2040 | /Allocatie/WLO_hoog_BAU/Zichtjaren/Y2040/Impl/Generate | 22 | 248 |
+| t643_3_RSopen_Allocatie_Y2050 | /Allocatie/WLO_hoog_BAU/Zichtjaren/Y2050/Impl/Generate | 22 | 252 |
+| t643_4_RSopen_Uitkomsten | /t643_RSopen/result_json | 0.2 | 4 |
+
+The times and the peaks (the peak committed memory of the report) are from a national run of t643 through full.py with GeoDMS 20.31.0.m on 7 December 2026, on a machine with 128 GB RAM and a commit limit of 616 GB; the whole chain took 79 minutes. The allocations commit far more than the RAM, so a machine with less RAM needs a page file that brings its commit limit well above 250 GB, and it will run slower. The timeouts in batch/generic/profiler.py allow for that.
+
+The first step removes the project folder under LocalDataDirRegression, so every round starts from the source data.
+
+The measurement reads only written files: the base year state from BaseData and the state of 2040 and 2050 from the tifs of the allocation. Per year it reports the dwellings, the jobs and the building footprint of housing, work and holiday homes, and per sight year the number of cells the state assigns to each sector.
+
+## Source data and requirements
+
+The config reads its source data from three folders with the layout of the Object Vision Stack: RSopen, RS_Landbouw and RSopen_Priv. batch/full.py points the parameters RSo_DataDir, RS_Lb_DataDir and PrivDataDir of ConfigSettings/Overridable to RegressionTestsAltSourceDataDir/RSopen_v2026H2/RSopen, /RS_Landbouw and /RSopen_Priv, so that t641 keeps its 2025 data.
+
+The MMD stores in these folders have the form of GeoDMS 20.29 and later, with the extension .mmddata on every data file, and a build before 20.29 cannot read them; the config itself demands 20.24 or newer (IntegrityCheck on its root). batch/full.py therefore adds the rows only for 20.29 and newer. Copy the three folders from the Stack as they are since 7 December 2026, when its stores were converted to this form.

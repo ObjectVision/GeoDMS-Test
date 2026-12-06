@@ -39,6 +39,13 @@ from datetime import datetime
 _HEAVY_L_SKIP_NOTE = {
     "t641":  "skipped on the Linux (.l) build: RSopen working set ~155 GB exceeds this test host's RAM (needs a >=192 GB machine); runs on Windows, where the OS page file absorbs the overflow",
     "t2000": "skipped on the Linux (.l) build: Hestia working set ~73 GB exceeds this test host's RAM (needs a >=96 GB machine); runs on Windows, where the OS page file absorbs the overflow",
+    "t643":  "skipped on the Linux (.l) build: RSopen v2026.12 is national like t641, so its working set exceeds this test host's RAM (needs a >=192 GB machine); runs on Windows, where the OS page file absorbs the overflow",
+}
+
+# Tests that full.py only adds from some GeoDMS version on, because their config demands it.
+# Mirrored here (keep in sync with full.py) so the report can explain the empty older cells.
+_MIN_VERSION_NOTE = {
+    "t643": ((20, 29, 0), "not run on this build: the MMD stores of the RSopen v2026.12 source data have the form of GeoDMS 20.29 (data files with the extension .mmddata), which older builds cannot read"),
 }
 
 # Tests whose check is only PARTLY possible below some GeoDMS version: the cell says so, instead
@@ -354,6 +361,14 @@ def get_table_regression_test_row(result_paths:dict, summary_row:list, header_ro
             _coltag = _hcol.get("coltag") if isinstance(_hcol, dict) else None
             if _coltag and parse_folder_name(_coltag)[3] == "l":
                 _note = next((msg for tag, msg in _HEAVY_L_SKIP_NOTE.items() if tag in testname), None)
+            if _coltag and _note is None:
+                _parts = parse_folder_name(_coltag)
+                try:
+                    _colver = (int(_parts[0]), int(_parts[1]), int(_parts[2]))
+                except ValueError:
+                    _colver = None   # a local build is newer than any floor
+                if _colver is not None:
+                    _note = next((msg for tag, (floor, msg) in _MIN_VERSION_NOTE.items() if tag in testname and _colver < floor), None)
             regression_test_row += get_empty_table_row_col_html(_note)
             continue
         table_col_header = get_table_row_col_html_template(result_paths, summary_col_row["log_filename"], summary_col_row["profile_figure_filename"])

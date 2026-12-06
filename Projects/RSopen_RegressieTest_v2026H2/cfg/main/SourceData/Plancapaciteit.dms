@@ -1,0 +1,264 @@
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+//
+// Dit is RSOpen, de open source versie van het model RuimteScanner. Het scipt wordt uitgegeven onder GNU-GPL licentie.
+//
+// RSOpen is ontwikkeld door PBL Planbureau voor de Leefomgeving, i.s.m Object Vision, VU Vrije Universiteit Amsterdam en Deltares
+// Opdrachtgever/ontwikkelaar PBL: Bas van Bemmel (Bas.vanBemmel@pbl.nl)
+// Contactpersoon/ontwikkelaar Object Vision: Jip Claassens (jclaassens@objectvision.nl)
+// Contactpersoon/ontwikkelaar Deltares: Bart Rijken (bart.rijken@deltares.nl)
+//
+// Plancapaciteit data uit Plancapaciteit configuratie, ingelezen via TIF files per sector en hardheid Hardheid
+// van de sector waarvoor plancapaciteiten beschikbaar zijn Sectoren waarvoor plancapaciteiten beschikbaar zijn
+//
+// Onderdeel: SourceData: omgevingsrecht, restricties en plancapaciteit
+// Herkomst: data Plancapaciteit (2026-10-15_16-37-32; PBL, preproject pbl-nl/model-RS-PlanCapaciteit); kennis en
+//   rekenregels: regels in de preprojecten van PBL
+//
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+container Plancapaciteit : using = "Units;Classifications;ModelParameters;VariantParameters;Geography"
+, Descr = "Plancapaciteit data uit Plancapaciteit configuratie, ingelezen via TIF files per sector en hardheid"
+{
+	unit<UInt8> HardheidK: NrOfRows = 2
+	, Descr = "Hardheid van de sector waarvoor plancapaciteiten beschikbaar zijn"
+	{
+		attribute<String> name:
+		[
+			'Hard',
+			'Zacht'
+		];
+	}
+	
+	unit<UInt8> SectorK : NrOfRows = 4
+	, Descr = "Sectoren waarvoor plancapaciteiten beschikbaar zijn"
+	{
+		attribute<String> name:
+		[
+			 'Wonen'
+			,'Werken_AlgemeneBedrijfslocatie'
+			,'Werken_Industrieterrein'
+			,'Werken_Kantoor'
+		];
+		attribute<String> path:
+		[
+			 'Wonen'
+			,'Werken/AlgemeneBedrijfslocatie'
+			,'Werken/Industrieterrein'
+			,'Werken/Kantoor'
+		];
+		attribute<String> sub:
+		[
+			 ''
+			,'AlgemeneBedrijfslocatie'
+			,'Industrieterrein'
+			,'Kantoor'
+		];
+	}
+	
+	unit<uint8> WerkenHoofdKlasses : NrOfRows = 3
+	{
+		attribute<string> name : 
+		[
+			 'AlgemeneBedrijfslocatie'
+			,'Industrieterrein'
+			,'Kantoor'
+		];
+	}
+	
+	unit<UInt8> Sector_x_HardheidK := combine_uint8(SectorK, HardheidK)
+	, Descr = "Combinatie van sector en hardheid"
+	{
+		attribute<String> Sector_name    := SectorK/name[first_rel];
+		attribute<String> Sector_subname := SectorK/sub[first_rel];
+		attribute<String> HardheidK_name := HardheidK/name[second_rel];
+		attribute<String> path           := SectorK/path[first_rel]+'/'+HardheidK_name;
+		attribute<String> name           := Sector_name+'_'+HardheidK_name;
+	}
+	
+	container Read := 
+		for_each_ne(
+			Sector_x_HardheidK/path
+			,'Read_PlanCapaciteit_Tifs_T('+quote(Sector_x_HardheidK/Sector_name)+', '+quote(Sector_x_HardheidK/HardheidK_name)+', '+quote(Sector_x_HardheidK/Sector_subname)+')'
+		), Descr = "Inlezen van de plancapaciteit tifs per sector en hardheid"
+	{
+		container Landbouw
+		: Descr = "Omdat het model gebruik maakt van templates voor alle te allocaren sectoren, moeten er waarden zijn voor de sectoren die wel gealloceerd worden, maar geen plannen voor zijn. Daarom is alles hier constant FALSE."
+		{
+			container Hard
+			{
+				attribute<Bool> Per_AdminDomain (AdminDomain) := const(FALSE, AdminDomain);
+			}
+			container Zacht
+			{
+				attribute<Bool> Per_AdminDomain (AdminDomain) := const(FALSE, AdminDomain);
+			}
+		}
+		
+		container Wind
+		: Descr = "Omdat het model gebruik maakt van templates voor alle te allocaren sectoren, moeten er waarden zijn voor de sectoren die wel gealloceerd worden, maar geen plannen voor zijn. Daarom is alles hier constant FALSE."
+		{
+			container Hard
+			{
+				attribute<Bool> Per_AdminDomain (AdminDomain) := const(FALSE, AdminDomain);
+			}
+			container Zacht
+			{
+				attribute<Bool> Per_AdminDomain (AdminDomain) := const(FALSE, AdminDomain);
+			}
+		}
+		
+		container Zon
+		: Descr = "Omdat het model gebruik maakt van templates voor alle te allocaren sectoren, moeten er waarden zijn voor de sectoren die wel gealloceerd worden, maar geen plannen voor zijn. Daarom is alles hier constant FALSE."
+		{
+			container Hard
+			{
+				attribute<Bool> Per_AdminDomain (AdminDomain) := const(FALSE, AdminDomain);
+			}
+			container Zacht
+			{
+				attribute<Bool> Per_AdminDomain (AdminDomain) := const(FALSE, AdminDomain);
+			}
+		}
+		
+		container Verblijfsrecreatie
+		: Descr = "Omdat het model gebruik maakt van templates voor alle te allocaren sectoren, moeten er waarden zijn voor de sectoren die wel gealloceerd worden, maar geen plannen voor zijn. Daarom is alles hier constant FALSE."
+		{
+			container Hard
+			{
+				attribute<Bool> Per_AdminDomain (AdminDomain) := const(FALSE, AdminDomain);
+			}
+			container Zacht
+			{
+				attribute<Bool> Per_AdminDomain (AdminDomain) := const(FALSE, AdminDomain);
+			}
+		}
+		
+		container Waterberging
+		: Descr = "Omdat het model gebruik maakt van templates voor alle te allocaren sectoren, moeten er waarden zijn voor de sectoren die wel gealloceerd worden, maar geen plannen voor zijn. Daarom is alles hier constant FALSE."
+		{
+			container Hard
+			{
+				attribute<Bool> Per_AdminDomain (AdminDomain) := const(FALSE, AdminDomain);
+			}
+			container Zacht
+			{
+				attribute<Bool> Per_AdminDomain (AdminDomain) := const(FALSE, AdminDomain);
+			}
+		}
+		
+		container StedelijkGroen
+		: Descr = "Geen plannen voor nieuw stedelijk groen; de lege kaarten zijn nodig omdat de sjablonen voor elke gealloceerde sector plannen lezen (#480)."
+		{
+			container Hard
+			{
+				attribute<Bool> Per_AdminDomain (AdminDomain) := const(FALSE, AdminDomain);
+			}
+			container Zacht
+			{
+				attribute<Bool> Per_AdminDomain (AdminDomain) := const(FALSE, AdminDomain);
+			}
+		}
+		
+		container Werken
+		{
+			container Hard
+			{
+				container Per_Subsector_AdminDomain := 
+					for_each_nedv(
+						Sector/xSubsectoren/Werken/Subsector/Subsector_name
+						, 'OR(
+							 Sector/xSubsectoren/Werken/Subsector/KanOpIndustrieterrein[Sector/xSubsectoren/Werken/Subsector/v/'+Sector/xSubsectoren/Werken/Subsector/Subsector_name+'] ? Industrieterrein/Hard/Per_AdminDomain : FALSE
+							,Sector/xSubsectoren/Werken/Subsector/KanOpKantoor[Sector/xSubsectoren/Werken/Subsector/v/'+Sector/xSubsectoren/Werken/Subsector/Subsector_name+'] ? Kantoor/Hard/Per_AdminDomain : FALSE
+							,Sector/xSubsectoren/Werken/Subsector/KanOpAlgemeneBedrijfslocatie[Sector/xSubsectoren/Werken/Subsector/v/'+Sector/xSubsectoren/Werken/Subsector/Subsector_name+'] ? AlgemeneBedrijfslocatie/Hard/Per_AdminDomain : FALSE
+							)'
+						, AdminDomain
+						, bool
+					);
+				attribute<Bool> Per_AdminDomain (AdminDomain) := 
+					OR(
+						 AlgemeneBedrijfslocatie/Hard/Per_AdminDomain
+						,Industrieterrein/Hard/Per_AdminDomain
+						,Kantoor/Hard/Per_AdminDomain
+					);
+			}
+			
+			container Zacht
+			{
+				container Per_Subsector_AdminDomain := 
+					for_each_nedv(
+						Sector/xSubsectoren/Werken/Subsector/Subsector_name
+						, 'OR(
+							 Sector/xSubsectoren/Werken/Subsector/KanOpIndustrieterrein[Sector/xSubsectoren/Werken/Subsector/v/'+Sector/xSubsectoren/Werken/Subsector/Subsector_name+'] ? Industrieterrein/Zacht/Per_AdminDomain : FALSE
+							,Sector/xSubsectoren/Werken/Subsector/KanOpKantoor[Sector/xSubsectoren/Werken/Subsector/v/'+Sector/xSubsectoren/Werken/Subsector/Subsector_name+'] ? Kantoor/Zacht/Per_AdminDomain : FALSE
+							,Sector/xSubsectoren/Werken/Subsector/KanOpAlgemeneBedrijfslocatie[Sector/xSubsectoren/Werken/Subsector/v/'+Sector/xSubsectoren/Werken/Subsector/Subsector_name+'] ? AlgemeneBedrijfslocatie/Zacht/Per_AdminDomain : FALSE
+							)'
+						, AdminDomain
+						, bool
+					);
+					
+				attribute<Bool> Per_AdminDomain (AdminDomain) := 
+					OR(
+						 AlgemeneBedrijfslocatie/Zacht/Per_AdminDomain
+						,Industrieterrein/Zacht/Per_AdminDomain
+						,Kantoor/Zacht/Per_AdminDomain
+					);
+			}
+		}
+	}
+	
+	container Zoekgebied
+	: Descr = "De zachte woningbouwplannen en de symbolen van de Woningbouwkaart als zoekgebied, met hun capaciteit en hun bruto opleveringen per periode (pbl-nl/model-RS-PlanCapaciteit#2), uit dezelfde levering
+				als de plankaarten. BaseData/ZachtePlancapaciteit begrenst er de trede 'binnen zachte plancapaciteit' per zichtjaar mee (#930)."
+	{
+		parameter<String> Filedate := ModelParameters/PlanCapaciteit_filedate;
+		parameter<String> Map      := ModelParameters/UsePrivPlanCapaciteit
+										? '%PrivDataDir%/PlanCapaciteit/'+Filedate+'/Priv'
+										: '%RSo_DataDir%/Beleid/Plancapaciteit/'+Filedate+'/';
+
+		attribute<UInt32> Kaart_nr (AdminDomain) : StorageName = "=Map+'Zoekgebied_id.tif'", StorageReadOnly = "TRUE", Descr = "Het nummer van het zoekgebied op de cel, 0 buiten een zoekgebied. Overlappen zoekgebieden, dan heeft de cel het kleinste.";
+
+		unit<UInt32> Rapport : StorageName = "=Map+'Leveringsrapport_zoekgebieden.csv'", StorageType = "gdal.vect", StorageReadOnly = "TRUE"
+		, Descr = "Per zoekgebied de capaciteit en de bruto opleveringen per periode zoals het plan ze geeft. Een zoekgebied dat helemaal onder kleinere ligt, staat op de kaart onder Kaart_nr."
+		{
+			attribute<UInt32>  Kaart_nr;
+			attribute<String>  Gemeentenaam;
+			attribute<Float64> Bruto;
+			attribute<Float64> VoorPeriode;
+			attribute<Float64> P2026_2030;
+			attribute<Float64> P2031_2035;
+			attribute<Float64> P2036_2040;
+			attribute<Float64> P2041_2045;
+			attribute<Float64> FaseringOnbekend;
+			attribute<Float64> OppervlakHa;
+		}
+
+		unit<UInt8> Periode : NrOfRows = 5
+		, Descr = "De kolommen van het rapport met opleveringen per periode, met het laatste jaar van de periode. VoorPeriode zijn opleveringen voor de eerste periode en telt in elk zichtjaar."
+		{
+			attribute<String> name    : ['VoorPeriode', 'P2026_2030', 'P2031_2035', 'P2036_2040', 'P2041_2045'];
+			attribute<UInt32> EindJaar := name == 'VoorPeriode' ? 0 : uint32(right(name, 4));
+		}
+
+		unit<UInt32> Fasering := combine(Periode, Rapport), Descr = "Per periode en zoekgebied de bruto opleveringen.";
+		attribute<Float64> Woningen (Fasering) := ='union_data(Fasering, '+AsItemList('Rapport/'+Periode/name)+')';
+	}
+
+	Template Read_PlanCapaciteit_Tifs_T
+	: Descr = "Inlezen van de plancapaciteit tifs per sector en hardheid"
+	{
+		parameter<String> Sector_name0;
+		parameter<String> HardheidK_name;
+		parameter<String> Sector_subname;
+		//
+
+		parameter<string> Sector_name := Sector_subname == '' ? Sector_name0 : Sector_subname;
+		parameter<Bool>   IsWonen     := Sector_name0 == 'Wonen', Descr = "Wonen en werken komen sinds 15 oktober 2026 uit dezelfde levering, ModelParameters/PlanCapaciteit_filedate; de aparte parameter voor wonen is toen vervallen.";
+		parameter<Bool>   UsePriv     := ModelParameters/UsePrivPlanCapaciteit;
+		parameter<String> Filedate    := ModelParameters/PlanCapaciteit_filedate;
+		parameter<String> FileName    := UsePriv
+											? '%PrivDataDir%/PlanCapaciteit/'+Filedate+'/PrivPlannen_'+Sector_name+'_'+HardheidK_name+'_rdc_25m.tif'
+											: '%RSo_DataDir%/Beleid/Plancapaciteit/'+Filedate+'/Plannen_'+Sector_name+'_'+HardheidK_name+'_rdc_25m.tif';
+
+		attribute<Bool> Per_AdminDomain (AdminDomain) : StorageName = "=FileName", StorageReadOnly = "TRUE";
+	}
+}

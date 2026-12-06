@@ -1,0 +1,134 @@
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+//
+// Dit is RSOpen, de open source versie van het model RuimteScanner. Het scipt wordt uitgegeven onder GNU-GPL licentie.
+//
+// RSOpen is ontwikkeld door PBL Planbureau voor de Leefomgeving, i.s.m Object Vision, VU Vrije Universiteit Amsterdam en Deltares
+// Opdrachtgever/ontwikkelaar PBL: Bas van Bemmel (Bas.vanBemmel@pbl.nl)
+// Contactpersoon/ontwikkelaar Object Vision: Jip Claassens (jclaassens@objectvision.nl)
+// Contactpersoon/ontwikkelaar Deltares: Bart Rijken (bart.rijken@deltares.nl)
+//
+// Download from PDOK. Hier wordt de BRT ingelezen en geselecteerd; de vergriddingen van de woonkernen en van
+// wat als evident benut geldt staan in BaseData/Grondgebruik/BRT (#440).
+//
+// Onderdeel: SourceData: grondgebruik
+// Herkomst: data BRT TOP10NL (BRT_file_date 20260601; Kadaster; via PDOK); kennis en rekenregels: geen
+//   rekenregels; inlezen en koppelen aan de klassen
+//
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+container BRT
+{
+	parameter<String> filedate := ModelParameters/BRT_file_date;
+	
+	unit<UInt32> IsZee := select_with_org_rel(lowercase(Compleet/top10nl_waterdeel_vlak/Label) == lowercase('Water vlak - droogvallend') || lowercase(Compleet/top10nl_waterdeel_vlak/Label) == lowercase('Water vlak - zee'))
+	{
+		attribute<rdc_meter> geometry (poly) := Compleet/top10nl_waterdeel_vlak/geometry[org_rel];
+		attribute<rdc_meter> geometry_simpl (poly) := dms_buffer_multi_polygon(geometry, 1d, 4b);
+	}
+	unit<UInt32> IsWaterweg := select_with_org_rel(lowercase(Compleet/top10nl_waterdeel_vlak/Label) == lowercase('Water vlak - waterloop hoofd') && lowercase(Compleet/top10nl_waterdeel_vlak/hoofdafwatering) == lowercase('ja'))
+	{
+		attribute<rdc_meter> geometry (poly) := Compleet/top10nl_waterdeel_vlak/geometry[org_rel];
+		attribute<rdc_meter> geometry_simpl (poly) := dms_buffer_multi_polygon(geometry, 1d, 4b);
+	}
+	
+	unit<UInt32> IsHoofdweg := select_with_org_rel(Compleet/top10nl_wegdeel_vlak/awegnummer != '' || Compleet/top10nl_wegdeel_vlak/ewegnummer != '' || Compleet/top10nl_wegdeel_vlak/nwegnummer != '' || Compleet/top10nl_wegdeel_vlak/swegnummer != '')
+	{
+		attribute<rdc_meter> geometry (poly) := Compleet/top10nl_wegdeel_vlak/geometry[org_rel];
+		attribute<rdc_meter> geometry_simpl (poly) := dms_buffer_multi_polygon(geometry, 1d, 4b);
+	}
+	unit<UInt32> IsHoofdinfraWeg := select_with_org_rel(IsDefined(rlookup(lowercase(Compleet/top10nl_wegdeel_hartlijn/typeweg), lowercase(/ModelParameters/StedelijkGroen/HoofdinfraWegtype/name))) && MakeDefined(strcount(lowercase(Compleet/top10nl_wegdeel_hartlijn/fysiekvoorkomen), 'in tunnel'), 0) == 0)
+	, Descr = "De hartlijnen van de wegen met een type uit ModelParameters/StedelijkGroen/HoofdinfraWegtype, voor de band langs grote infrastructuur waarin geen nieuw stedelijk groen komt (#480). Een weg met fysiekvoorkomen 'in tunnel' telt niet mee, want een park op een tunnel is een gewoon park; een verdiepte weg ligt open en telt wel mee."
+	{
+		attribute<rdc_meter> geometry (arc) := Compleet/top10nl_wegdeel_hartlijn/geometry[org_rel];
+	}
+	unit<UInt32> IsHoofdinfraSpoor := select_with_org_rel(IsDefined(rlookup(lowercase(Compleet/top10nl_spoorbaandeel_lijn/typespoorbaan), lowercase(/ModelParameters/StedelijkGroen/HoofdinfraSpoortype/name))) && MakeDefined(strcount(lowercase(Compleet/top10nl_spoorbaandeel_lijn/fysiekvoorkomen), 'in tunnel'), 0) == 0)
+	, Descr = "De spoorbaandelen met een type uit ModelParameters/StedelijkGroen/HoofdinfraSpoortype, behalve in een tunnel, voor de band langs grote infrastructuur waarin geen nieuw stedelijk groen komt (#480). Los van IsSpoor, dat alleen treinspoor is en ook de schade bij overstromingen voedt."
+	{
+		attribute<rdc_meter> geometry (arc) := Compleet/top10nl_spoorbaandeel_lijn/geometry[org_rel];
+	}
+	unit<UInt32> IsSpoor := select_with_org_rel(lowercase(Compleet/top10nl_spoorbaandeel_lijn/typespoorbaan) == lowercase('trein'))
+	{
+		attribute<rdc_meter> geometry (arc) := Compleet/top10nl_spoorbaandeel_lijn/geometry[org_rel];
+		attribute<Bool>      IsElectrisch   := (lowercase(Compleet/top10nl_spoorbaandeel_lijn/elektrificatie) == lowercase('ja'))[org_rel];
+	}
+	
+	container Compleet
+	:	StorageName     = "='%RSo_DataDir%/Grondgebruik/BRT/top10nl_Compleet-'+filedate+'.gpkg'"
+	,	StorageType     = "gdal.vect"
+	,	StorageReadOnly = "True"
+	, 	DialogData      = "rdc_meter"
+	// , 	SyncMode        = "AllTables"
+	, 	Descr           = "Download from PDOK"
+	{
+		unit<UInt32> top10nl_Wegdeel_vlak
+		{
+			attribute<String>                       Label                := BRT_Classifications/Label[visualisatiecode_rel];
+			attribute<BRT_Classifications>          visualisatiecode_rel := rlookup(int32(visualisatiecode), BRT_Classifications/code);
+			attribute<BRT_Classifications/Label_uq> Label_uq_rel         := rlookup(lowercase(Label), lowercase(BRT_Classifications/Label_uq/values));
+		}
+		
+		unit<UInt32> top10nl_Waterdeel_vlak
+		{
+			attribute<String>                       Label                := BRT_Classifications/Label[visualisatiecode_rel];
+			attribute<BRT_Classifications>          visualisatiecode_rel := rlookup(int32(visualisatiecode), BRT_Classifications/code);
+			attribute<BRT_Classifications/Label_uq> Label_uq_rel         := rlookup(lowercase(Label), lowercase(BRT_Classifications/Label_uq/values));
+		}
+		
+		unit<UInt32> top10nl_terrein_vlak
+		{
+			attribute<String>                       Label                 := BRT_Classifications/Label[visualisatiecode_rel];
+			attribute<BRT_Classifications>          visualisatiecode_rel  := rlookup(int32(visualisatiecode), BRT_Classifications/code);
+			attribute<BRT_Classifications/Label_uq> Label_uq_rel          := rlookup(lowercase(Label), lowercase(BRT_Classifications/Label_uq/values));
+			attribute<rdc_meter>                    geometry_simpl (poly) := dms_buffer_multi_polygon(geometry, 1d, 4b);
+			attribute<Bool>                         IsStudyArea           := IsDefined(point_in_polygon(centroid_or_mid(geometry_simpl), rdc_meter/BoundingBoxPlus/polygon));
+		}
+		container MakeLosseCat_functioneel_gebied :=
+			for_each_ne(
+				BRT_Classifications/Label_uq/name
+				, 'BRT_groepen_T(' +string(id(BRT_Classifications/Label_uq))+ ',''functioneel_gebied'')'
+			);
+		container MakeLosseCat_plaats :=
+			for_each_ne(
+				BRT_Classifications/Label_uq/name
+				, 'BRT_groepen_T(' +string(id(BRT_Classifications/Label_uq))+ ',''plaats'')'
+			);
+		container MakeLosseCat_gebouw :=
+			for_each_ne(
+				BRT_Classifications/Label_uq/name
+				, 'BRT_groepen_T(' +string(id(BRT_Classifications/Label_uq))+ ',''gebouw'')'
+			);
+		container MakeLosseCat_geografisch_gebied :=
+			for_each_ne(
+				BRT_Classifications/Label_uq/name
+				, 'BRT_groepen_T(' +string(id(BRT_Classifications/Label_uq))+ ',''geografisch_gebied'')'
+			);
+	}
+
+	unit<UInt32> BRT_Classifications := Classifications/Grondgebruik/BRT/visualisatiecodes;
+	
+	Template BRT_groepen_T
+	{
+		parameter<BRT_Classifications/Label_uq> Label_rel;
+		parameter<String> Type;
+		//
+		
+		unit<UInt32> vlak := ='select_with_org_rel(rlookup(lowercase(BRT_Classifications/Label)[rlookup(int32(top10nl_'+Type+'_vlak/visualisatiecode), BRT_Classifications/code)], lowercase(BRT_Classifications/Label_uq/values)) == Label_rel)'
+		{
+			attribute<rdc_meter> geometry (poly) := ='top10nl_'+Type+'_vlak/geometry[org_rel]';
+			attribute<UInt32>    aantal_inwoners := =HeeftInwoners ? 'top10nl_'+Type+'_vlak/aantalinwoners[uint32][org_rel]' : 'const(0, .)';
+		} 
+		parameter<Bool> HeeftMultivlak := Type != 'gebouw', Descr = "De gpkg van de BRT heeft voor gebouwen geen multivlak-laag; voor gebouwen is het multivlak-deel daarom een lege selectie van de vlakken.";
+		parameter<Bool> HeeftInwoners  := Type == 'plaats', Descr = "Alleen de lagen van plaatsen hebben het aantal inwoners; voor de andere typen is aantal_inwoners nul.";
+		unit<UInt32> multi_vlak := =HeeftMultivlak ? 'select_with_org_rel(rlookup(lowercase(BRT_Classifications/Label)[rlookup(int32(top10nl_'+Type+'_multivlak/visualisatiecode), BRT_Classifications/code)], lowercase(BRT_Classifications/Label_uq/values)) == Label_rel)' : 'select_with_org_rel(const(FALSE, vlak))'
+		{
+			attribute<rdc_meter> geometry (poly) := =HeeftMultivlak ? 'top10nl_'+Type+'_multivlak/geometry[org_rel]' : 'vlak/geometry[org_rel]';
+			attribute<UInt32>    aantal_inwoners := =HeeftInwoners ? 'top10nl_'+Type+'_multivlak/aantalinwoners[uint32][org_rel]' : 'const(0, .)';
+		} 
+		
+		unit<UInt32> combined_vlak := union_unit(vlak, multi_vlak)
+		{
+			attribute<rdc_meter> geometry (poly) := union_data(., vlak/geometry, multi_vlak/geometry);
+			attribute<UInt32>    aantal_inwoners := union_data(., vlak/aantal_inwoners, multi_vlak/aantal_inwoners), Descr = "In de BRP geregistreerde inwoners van de plaats, berekend door het CBS; in de levering van 1 juni 2026 op peildatum 1 juli 2025.";
+		} 
+	}
+}

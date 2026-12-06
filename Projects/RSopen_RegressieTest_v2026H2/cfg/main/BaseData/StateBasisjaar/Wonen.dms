@@ -1,0 +1,92 @@
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+//
+// Dit is RSOpen, de open source versie van het model RuimteScanner. Het scipt wordt uitgegeven onder GNU-GPL licentie.
+//
+// RSOpen is ontwikkeld door PBL Planbureau voor de Leefomgeving, i.s.m Object Vision, VU Vrije Universiteit Amsterdam en Deltares
+// Opdrachtgever/ontwikkelaar PBL: Bas van Bemmel (Bas.vanBemmel@pbl.nl)
+// Contactpersoon/ontwikkelaar Object Vision: Jip Claassens (jclaassens@objectvision.nl)
+// Contactpersoon/ontwikkelaar Deltares: Bart Rijken (bart.rijken@deltares.nl)
+//
+// Ophalen resultaat uit Verdeling_VSSH container. Per CAD aantal woningen per WP2xVSSH
+//
+// Onderdeel: BaseData: startstaat, vastgoed en werken
+// Herkomst: data via SourceData/Vastgoed/BAG; kennis en rekenregels: afleidingen in RSopen
+//
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+container Wonen  // Woningen
+{
+	container WP2xVSSHs :=
+		for_each_nedv(
+			Classifications/Vastgoed/WP2xVSSH/name
+			, 'Verdeling_VSSH/Per_AdminDomain/'+Classifications/Vastgoed/WP2xVSSH/name
+			, CompactedAdminDomain
+			, Woning
+		), Descr = "Ophalen resultaat uit Verdeling_VSSH container. Per CAD aantal woningen per WP2xVSSH";
+	
+	container WP4 :=
+		for_each_nedv(
+			Classifications/Vastgoed/WP4/name
+			, replace(
+				asList('Verdeling_VSSH/Uitsmeren_WP4_'+Classifications/Vastgoed/VSSH/name +'/@WP@/Aantal_Woningen_Per_CompactedAdminDomain',' + ')
+				, '@WP@'
+				, Classifications/Vastgoed/WP4/name)
+			, CompactedAdminDomain
+			, Woning
+		), Descr = "Ophalen resultaat uit Verdeling_VSSH container. Per CAD aantal woningen per WP4"
+	{
+		attribute<Woning> Totaal (CompactedAdminDomain) := ='Add('+asItemList(Classifications/Vastgoed/WP4/name)+')';
+	}
+	
+	container WP2_opp :=
+		for_each_nedv(
+			Classifications/Vastgoed/WP2/name
+			, replace(
+				asList('Verdeling_VSSH/Uitsmeren_WP2_'+Classifications/Vastgoed/VSSH/name +'/@WP@/VBOopp_Per_CompactedAdminDomain ',' + ')
+				, '@WP@'
+				, Classifications/Vastgoed/WP2/name)
+			, CompactedAdminDomain
+			, meter2
+		), Descr = "Ophalen resultaat uit Verdeling_VSSH container. Per CAD oppervlakte per WP2";
+		
+	container WP4_opp :=
+		for_each_nedv(
+			Classifications/Vastgoed/WP4/name
+			, replace(
+				asList('Verdeling_VSSH/Uitsmeren_WP4_'+Classifications/Vastgoed/VSSH/name +'/@WP@/VBOopp_Per_CompactedAdminDomain ',' + ')
+				, '@WP@'
+				, Classifications/Vastgoed/WP4/name)
+			, CompactedAdminDomain
+			, meter2
+		), Descr = "Ophalen resultaat uit Verdeling_VSSH container. Per CAD oppervlakte per WP4";
+	
+	container Footprint_WP2 :=
+		for_each_nedv(
+			Classifications/Vastgoed/WP2/name
+			, 'sum((pand/WP2_rel == Classifications/Vastgoed/WP2/V/'+Classifications/Vastgoed/WP2/name+' ? value(pand/Footprint, meter2) : 0[meter2])[pand/ToedelingsMatrix/Pand_rel] * pand/ToedelingsMatrix/ToedelingPand, pand/ToedelingsMatrix/CompactedAdminDomain_rel)'
+			, CompactedAdminDomain
+			, meter2
+		), Descr = "Pandfootprint per CAD per WP2, rechtstreeks uit de BAG-panden van het basisjaar via dezelfde ToedelingsMatrix als Verdeling_VSSH, maar zonder de eigendomslaag: VS en SH zijn samen alle
+			panden, dus dit hoort op te tellen tot Verdeling_VSSH/Footprint_Per_CompactedAdminDomain/Totaal en daarmee tot de tif Wonen/Footprint, wat de IntegrityCheck op PandFootprint_Wonen_Meergezins
+			in Templates/Indicatoren_T/Basisjaar.dms toetst. Voor de dakvormproxy van de piekbuiberging (#746): Footprint hieronder is de som over WP2 en gaat als tif de stand in, deze twee delen worden
+			live gelezen door Basisjaar.dms."
+	{
+		unit<UInt32>      pand   := ='/SourceData/Vastgoed/BAG/PerJaar/Y'+string(/ModelParameters/Model_StartYear)+'/pand', Descr = "De pandenset van het basisjaar, dezelfde als in Verdeling_VSSH en EigendomStaat.";
+		attribute<meter2> Totaal (CompactedAdminDomain) := ='add('+asItemList(Classifications/Vastgoed/WP2/name)+')';
+	}
+	
+	container WP1s :=
+		for_each_neidv(
+			Classifications/Vastgoed/WP1/name
+			, 'WP4/Totaal'
+			, 'not(all(IsNull(this)))'
+			, CompactedAdminDomain
+			, Woning
+		), Descr = "Totaal alle woningen per CAD. Met integritycheck om ervoor te zorgen dat deze set niet volledig undefined is. In het verleden gebeurde dit nog wel eens door een fout elders. Faalt dit, dan zul je moeten gaan tracen waar het vandaan komt."
+	{
+		attribute<Woning> Per_CompactedAllocDomain (CompactedAllocDomain) := sum(Totaal, CompactedAdminDomain/CompactedAllocDomain_rel);
+	}
+	
+	//
+	attribute<meter2> Footprint (CompactedAdminDomain) := Verdeling_VSSH/Footprint_Per_CompactedAdminDomain/Totaal, Descr = "Ophalen resultaat uit Verdeling_VSSH container. Nodig voor lu map";
+}

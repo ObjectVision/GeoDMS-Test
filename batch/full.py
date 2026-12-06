@@ -216,6 +216,7 @@ def get_regression_test_paths(local_machine_parameters:dict) -> dict:
     regression_test_paths["DynaPopPath"] = f"{regression_test_paths["projectsDir"]}/100m_DynaPop/cfg/StatusQuo.dms"
     regression_test_paths["BAG20MakeSnapShotPath"] = f"{regression_test_paths["projectsDir"]}/BAG20/cfg/BAG20_MakeSnaphot.dms"
     regression_test_paths["RSopen_RegressieTestPath_v2025"] = f"{regression_test_paths["projectsDir"]}/RSopen_RegressieTest_v2025H2_wLB/cfg"
+    regression_test_paths["RSopen_RegressieTestPath_v2026"] = f"{regression_test_paths["projectsDir"]}/RSopen_RegressieTest_v2026H2/cfg"
     regression_test_paths["CusaRunPath"] = f"{regression_test_paths["projectsDir"]}/geodms_africa_cusa2/cfg/africa.dms"
     regression_test_paths["Networkmodel_pbl_regressietest"] = f"{regression_test_paths["projectsDir"]}/NetworkModel_PBL_RegressieTest/cfg"
     regression_test_paths["Networkmodel_eu_regressietest"] = f"{regression_test_paths["projectsDir"]}/NetworkModel_EU_regressietest/cfg"
@@ -248,6 +249,11 @@ def get_regression_test_paths(local_machine_parameters:dict) -> dict:
     regression_test_paths["TestRefDir"] = f"{local_machine_parameters["GEODMS_OVERRIDABLE_RegressionTestsSourceDataDir"]}/TestReferenceFiles"
     regression_test_paths["GEODMS_Overridable_TestRefDir"] = regression_test_paths["TestRefDir"]
     return regression_test_paths
+
+# Tests that a full run leaves out: they run only when a -tests filter names them, as in
+# '-tests t643' or '-tests t643_3', and not with '-tests t64'. t643 stays on request until it has
+# run green on the test machine with its source data in place.
+_ON_DEMAND_TESTS = ("t643",)
 
 def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression_test_paths:dict, result_paths:dict, version:str, MT1:str, MT2:str, MT3:str, SP:str="") -> list:
     exps = []
@@ -436,6 +442,55 @@ def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression
     # de indicatorwaarden. (De Allocatie-stap exit 0 via de scalar RunAllocation_y2050,
     # dus het rapport komt voorbij de status-check en parset de json.)
     regression.add_exp(exps, name=f"{result_folder_name}__t641_2_RSopen_indicator", cmd=f"{geodms_paths["GeoDmsRunPath"]} /L{result_paths["results_log_folder"]}/t641_2_RSopen_indicator.txt /{MT1} /{MT2} /{MT3} {SP}{regression_test_paths["RSopen_RegressieTestPath_v2025"]}/Regression_test.dms /t641_2_RSopen_Indicator_results/result_json", exp_fldr=f"{result_paths["results_folder"]}", env=env_vars, log_fn=f"{result_paths["results_log_folder"]}/t641_2_RSopen_indicator.txt", store_results=False)
+
+    # t643: RuimteScanner Open v2026.12 next to t641. Projects/RSopen_RegressieTest_v2026H2/README.md
+    # lists what the test changes against the release: national, all six sectors, 3 iterations,
+    # sight years 2040 and 2050. The chain follows the production route of RSopen
+    # batch/RunAllocatie.ps1: every step is its own GeoDmsRun, because a step reads files the
+    # previous step wrote and GeoDMS binds a file it reads when it loads the config.
+    # StandAllocatieOntkoppeld and VariantDataOntkoppeld are TRUE, so 2050 reads the 2040 state from
+    # its tifs. The 2026 source data (RSopen, RS_Landbouw, RSopen_Priv) has its own folder, so t641
+    # keeps its 2025 data. Its MMD stores have the form of GeoDMS 20.29, data files with the
+    # extension .mmddata, which an older build cannot read (the config itself demands >= 20.24);
+    # builds before 20.29 leave these cells "not run". A full run leaves t643 out: it runs only with
+    # -tests t643 (_ON_DEMAND_TESTS).
+    _RSOPEN_2026_MIN_VERSION = (20, 29, 0)
+    if not _vm or tuple(int(g) for g in _vm.groups()) >= _RSOPEN_2026_MIN_VERSION:
+        _rs643_keys = ("GEODMS_Overridable_RSo_DataDir", "GEODMS_Overridable_RS_Lb_DataDir", "GEODMS_Overridable_PrivDataDir",
+                       "GEODMS_DIRECTORIES_LOCALDATAPROJDIR", "StandAllocatieOntkoppeld", "VariantDataOntkoppeld")
+        _rs643_saved = {k: regression_test_paths.get(k) for k in _rs643_keys}
+        _rs643_data = f"{local_machine_parameters["RegressionTestsAltSourceDataDir"]}/RSopen_v2026H2"
+        _rs643_projdir = f"{local_machine_parameters["LocalDataDirRegression"]}/RSopen_RegressieTest_v2026H2"
+        regression_test_paths["GEODMS_Overridable_RSo_DataDir"]      = f"{_rs643_data}/RSopen"
+        regression_test_paths["GEODMS_Overridable_RS_Lb_DataDir"]    = f"{_rs643_data}/RS_Landbouw"
+        regression_test_paths["GEODMS_Overridable_PrivDataDir"]      = f"{_rs643_data}/RSopen_Priv"
+        regression_test_paths["GEODMS_DIRECTORIES_LOCALDATAPROJDIR"] = _rs643_projdir
+        regression_test_paths["StandAllocatieOntkoppeld"]            = "TRUE"
+        regression_test_paths["VariantDataOntkoppeld"]               = "TRUE"
+        env_vars = regression.get_full_regression_test_environment_string(local_machine_parameters, geodms_paths, regression_test_paths, result_paths)
+        _rs643_cfg = f"{regression_test_paths["RSopen_RegressieTestPath_v2026"]}/Regression_test.dms"
+        # (row name, item, folders to remove first). The first step clears the whole project folder,
+        # so every round starts from the source data; the later clears serve a run with -tests.
+        _rs643_steps = [
+            ("t643_1_RSopen_BaseData_Run1",    "/WriteBasedata/Generate_Run1",                           [_rs643_projdir]),
+            ("t643_1_RSopen_BaseData_Run2",    "/WriteBasedata/Generate_Run2",                           []),
+            ("t643_1_RSopen_BaseData_Run3",    "/WriteBasedata/Generate_Run3",                           []),
+            ("t643_2_RSopen_VariantData_Run1", "/WriteVariantData/per_Variant/BAU/Generate_Run1",        [f"{_rs643_projdir}/VariantData"]),
+            ("t643_2_RSopen_VariantData_Run2", "/WriteVariantData/per_Variant/BAU/Generate_Run2",        []),
+            ("t643_3_RSopen_Allocatie_Y2040",  "/Allocatie/WLO_hoog_BAU/Zichtjaren/Y2040/Impl/Generate", [f"{_rs643_projdir}/Allocatie"]),
+            ("t643_3_RSopen_Allocatie_Y2050",  "/Allocatie/WLO_hoog_BAU/Zichtjaren/Y2050/Impl/Generate", []),
+        ]
+        for _name, _item, _clean in _rs643_steps:
+            regression.add_exp(exps, name=f"{result_folder_name}__{_name}", cmd=f"{geodms_paths["GeoDmsRunPath"]} /L{result_paths["results_log_folder"]}/{_name}.txt /{MT1} /{MT2} /{MT3} {SP}{_rs643_cfg} {_item}", exp_fldr=f"{result_paths["results_folder"]}", env=env_vars, log_fn=f"{result_paths["results_log_folder"]}/{_name}.txt", pre_clean=_clean)
+        # The measurement reads the written state and has a row of its own (the storagename in the
+        # config is t643_4_RSopen_Uitkomsten.result.json): a measurement step that fails then shows
+        # red, instead of hiding behind the green row of the allocation as with store_results=False.
+        regression.add_exp(exps, name=f"{result_folder_name}__t643_4_RSopen_Uitkomsten", cmd=f"{geodms_paths["GeoDmsRunPath"]} /L{result_paths["results_log_folder"]}/t643_4_RSopen_Uitkomsten.txt /{MT1} /{MT2} /{MT3} {SP}{_rs643_cfg} /t643_RSopen/result_json", exp_fldr=f"{result_paths["results_folder"]}", env=env_vars, log_fn=f"{result_paths["results_log_folder"]}/t643_4_RSopen_Uitkomsten.txt")
+        for _k, _v in _rs643_saved.items():
+            if _v is None:
+                regression_test_paths.pop(_k, None)
+            else:
+                regression_test_paths[_k] = _v
 
     regression_test_paths["GEODMS_DIRECTORIES_LOCALDATAPROJDIR"] = f"{local_machine_parameters["LocalDataDirRegression"]}/2UP"
     env_vars = regression.get_full_regression_test_environment_string(local_machine_parameters, geodms_paths, regression_test_paths, result_paths)
@@ -963,6 +1018,11 @@ def run_full_regression_test(version:str="20.0.1.m", MT1="S1", MT2="S2", MT3="S3
     regression.header_stuff_to_be_removed_in_future(local_machine_parameters, result_paths, MT1, MT2, MT3)
     operator_experiments = get_experiments(local_machine_parameters, geodms_paths, regression_test_paths, result_paths, display_version, MT1, MT2, MT3, SP)
 
+    # The on-demand tests (_ON_DEMAND_TESTS) leave the run unless a -tests filter names them.
+    requested = [t.strip() for t in args.tests.split(",") if t.strip()] if args.tests else []
+    operator_experiments = [exp for exp in operator_experiments
+                            if not any(f"__{t}" in exp.name and not any(t in f for f in requested) for t in _ON_DEMAND_TESTS)]
+
     # Optional test-name filter for fast iteration -- applied FIRST, so every block
     # below sees the tests that will actually run. This matters for the issue-1101
     # BaseData cleanups: they delete fss files that only t641_1 regenerates, which is
@@ -1071,7 +1131,8 @@ def run_full_regression_test(version:str="20.0.1.m", MT1="S1", MT2="S2", MT3="S3
         #         (ext4 relocation below), but once PAST the writes the allocation phase
         #         balloons to ~155 GB (44 GB RSS + 111 GB swap) and thrashes on this 64 GB
         #         host (~5% CPU, log frozen). Even a 128 GB box swaps; ~192 GB to run clean.
-        _HEAVY_L_MIN_HOST_GB = {"t2000": 96, "t641": 192}
+        #   t643  (RSopen v2026.12) national like t641; same host floor until a .l run is measured.
+        _HEAVY_L_MIN_HOST_GB = {"t2000": 96, "t641": 192, "t643": 192}
         try:
             import psutil
             _host_gb = psutil.virtual_memory().total / (1024 ** 3)
@@ -1125,7 +1186,7 @@ def run_full_regression_test(version:str="20.0.1.m", MT1="S1", MT2="S2", MT3="S3
                 # t641 (RSopen) writes GBs of BaseData TIFs under %LocalDataProjDir%;
                 # keep those off drvfs (see above). Anchored on the LOCALDATAPROJDIR
                 # assignment so the sibling /mnt/c paths (tmpFileDir, …) are untouched.
-                if "t641" in exp.name:
+                if "t641" in exp.name or "t643" in exp.name:
                     ev = ev.replace(
                         f"GEODMS_DIRECTORIES_LOCALDATAPROJDIR={wsl_projdir_base}",
                         f"GEODMS_DIRECTORIES_LOCALDATAPROJDIR={ext4_projdir_base}")
@@ -1158,6 +1219,12 @@ def run_full_regression_test(version:str="20.0.1.m", MT1="S1", MT2="S2", MT3="S3
                 prep_cmd += f"; rm -rf {stale}"
             try:
                 subprocess.run(["wsl", "--", "bash", "-c", prep_cmd], check=False)
+            except OSError as e:
+                print(f"[.l projdir] could not prepare {ext4_rsopen}: {e}")
+        if any("t643" in e.name for e in operator_experiments):
+            ext4_rsopen = f"{ext4_projdir_base}/RSopen_RegressieTest_v2026H2"
+            try:
+                subprocess.run(["wsl", "--", "bash", "-c", f"mkdir -p '{ext4_rsopen}'"], check=False)
             except OSError as e:
                 print(f"[.l projdir] could not prepare {ext4_rsopen}: {e}")
 

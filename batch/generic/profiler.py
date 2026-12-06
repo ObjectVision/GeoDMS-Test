@@ -342,6 +342,18 @@ TEST_TIMEOUTS = {
     "t611_Lus_demo_2023":                                  180,
     "t641_1_RSopen_MakeBaseData":                          5400,   # 90m cap (bench ~34m warm; ~57m from-scratch BaseData regen on .m)
     "t641_2_RSopen_Allocatie":                             10800,  # 3h cap (benchmark ~20m on .m; cap is a hang-guard. With the x2 linux factor -> 6h: a swap-bound .l run on a 128 GB host (~155 GB working set, RunAllLinuxTests) writes correct output but needs >2h -- it was tree-killed mid Y2040 with zero errors at the old cap)
+    # t643 (RSopen v2026.12, national), measured on a 128 GB host with 20.31.0.m in December 2026:
+    # base data 3, 3 and 11 min, variant data 8 and 10 min, each allocation 22 min at a peak commit
+    # of 250 GB, the measurement seconds. The caps are hang guards with room for a 64 GB host such as
+    # OVSRV05, where the allocations run largely on the page file.
+    "t643_1_RSopen_BaseData_Run1":                         1800,
+    "t643_1_RSopen_BaseData_Run2":                         1800,
+    "t643_1_RSopen_BaseData_Run3":                         5400,
+    "t643_2_RSopen_VariantData_Run1":                      2700,
+    "t643_2_RSopen_VariantData_Run2":                      3600,
+    "t643_3_RSopen_Allocatie_Y2040":                       10800,
+    "t643_3_RSopen_Allocatie_Y2050":                       10800,
+    "t643_4_RSopen_Uitkomsten":                            900,
     "t710_2UP":                                            360,
     "t720_2BURP":                                          3600,
     "t810_ValLuisa":                                       1500,

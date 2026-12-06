@@ -1,0 +1,322 @@
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+//
+// Dit is RSOpen, de open source versie van het model RuimteScanner. Het scipt wordt uitgegeven onder GNU-GPL licentie.
+//
+// RSOpen is ontwikkeld door PBL Planbureau voor de Leefomgeving, i.s.m Object Vision, VU Vrije Universiteit Amsterdam en Deltares
+// Opdrachtgever/ontwikkelaar PBL: Bas van Bemmel (Bas.vanBemmel@pbl.nl)
+// Contactpersoon/ontwikkelaar Object Vision: Jip Claassens (jclaassens@objectvision.nl)
+// Contactpersoon/ontwikkelaar Deltares: Bart Rijken (bart.rijken@deltares.nl)
+//
+// MaximaleWaterdiepteNederland Kaart Grondwaterbeschermingsgebieden rondom bronnen voor drinkwater, bron RIVM,
+// 2025. Waterdiepte bij korte extreme regen per bui: 70 mm in 1 uur en 155 mm in 2 uur; zie BuiAannames.
+// Laadt via #include: WBS, dijkring,
+// TeDroog, TeNat, TeZout, TeSlap, TeGevaarlijk, RuimteVoorRivierafvoer.
+//
+// Onderdeel: SourceData: water
+// Herkomst: data GHG en GLG Basisprognoses 2018 (BP18; Deltares) Overstromingsgevaarzonering (Risicozonering
+//   010722; Deltares (Deltares-5, 3 juli 2022)) Primaire waterkeringen (2019; PBL, berekend in RSL17 (LUMOS-SVN)
+//   op 5 februari 2019) LIWO maximale waterdiepte (Kaart 4 en Kaart 5; LIWO, doorgeleverd door Deltares
+//   (Deltares-3, 30 augustus 2022; kaarten A, B en C 29 januari 2026)) Reservoirs waterberging (Deltares
+//   (Deltares-2, 16 juli 2024)) Waterdiepte bij hevige neerslag (T100, T1000) (T100 en T1000; Deltares (4 december
+//   2025 en 23 januari 2026)) Kwel (gemiddelde 1996–2003; Deltares (21 mei 2026)); kennis en rekenregels:
+//   leveringen van Deltares (Deltares-2, -3 en -5); rekenregel primaire waterkeringen uit RSL17 (PBL, 2019); codes
+//   in de bestanden: Deltares-2, Deltares-3, Deltares-4, Deltares-5; modellen genoemd: HIS-SSM/SSM2017, LIWO, WWL
+//   (Waterwijzer Landbouw)
+//
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+container Water : Source = "Deltares-4, 2 september 2021, via filesender.surf, GIS Data van de kaarten uit het essay Op Waterbasis"
+{
+	container Grondwaterstanden
+	: Descr = "De GHG- en GLG-kaarten van Deltares per variant en klimaatanker, elk gelezen op het eigen grid van 250 meter en aangevuld waar de levering geen waarde geeft (#837). Wie de kale levering
+				nodig heeft leest Referentie/<kaart>_Bron; de kaarten zonder achtervoegsel zijn aangevuld en zijn wat de opbrengstderving van de landbouw leest. De standen van NbSGenuanceerd, de BAU-stand met de veenoplegging erover, staan in BaseData/Water/Grondwaterstanden/NbSGenuanceerd (#440)."
+	{
+		Template Kaart_T
+		: Descr = "Een GxG-tif van Deltares op zijn eigen grid van 250 meter, met de cellen zonder waarde gevuld met de waarde van de dichtstbijzijnde cel die er wel een heeft. De
+					levering dekt de Waddeneilanden niet en mist aan de randen; zonder vulling krijgt een landbouwcel daar geen sleutel in de WWL-relatiedatabase en dus een derving van 100 procent, en dat is
+					geen uitspraak over de grondwaterstand. De vulling over zee heen, van de Kop van Noord-Holland naar Texel en van de Friese kust naar de andere eilanden, is een tussenoplossing totdat de
+					levering de eilanden dekt; welke cellen gevuld zijn staat in IsAangevuld en de afstand tot de bron in Zonder/afstand (#837)."
+		{
+			parameter<String> Bestand;
+			//
+
+			attribute<float32> Bron        (rdc_250m) : StorageName = "=Bestand", StorageType = "gdal.grid", StorageReadOnly = "True"
+			, Descr = "De levering op haar eigen grid; null waar zij niets geeft. De tifs van Deltares liggen op de oorsprong en de celmaat van rdc_250m, dus dit is een lezing zonder herbemonstering.";
+
+			unit<uint64> MetWaarde := select_with_org_rel(IsDefined(Bron))
+			{
+				attribute<rdc_meter> geometry := rdc_250m/point[org_rel];
+				attribute<float32>   waarde   := Bron[org_rel];
+			}
+			unit<uint64> Zonder := select_with_org_rel(!IsDefined(Bron))
+			, Descr = "De cellen zonder waarde, met de dichtstbijzijnde gevulde cel als bron. Ook buiten het studiegebied, want de randcellen van 250 meter vallen deels buiten de begrenzing terwijl er op 25 meter nog landbouw in ligt."
+			{
+				attribute<rdc_meter> geometry := rdc_250m/point[org_rel];
+				attribute<MetWaarde> naaste   := connect(MetWaarde/geometry, geometry);
+				attribute<float32>   waarde   := MetWaarde/waarde[naaste];
+				attribute<meter>     afstand  := value(dist(MetWaarde/geometry[naaste], geometry), meter);
+			}
+			attribute<float32> Gevuld_250m (rdc_250m) := MakeDefined(Bron, recollect_by_cond(!IsDefined(Bron), Zonder/waarde));
+			attribute<float32> Result       (rdc_25m) := Gevuld_250m[rdc_25m/rdc_250m_rel], Descr = "De aangevulde kaart op 25 meter, zoals de rest van het model haar leest.";
+			attribute<bool>    IsAangevuld  (rdc_25m) := !IsDefined(Bron[rdc_25m/rdc_250m_rel]) && IsDefined(Result), Descr = "Waar de waarde uit de vulling komt en niet uit de levering.";
+			parameter<uint64>  n_aangevuld_250m       := #Zonder, Descr = "Controlegetal: het aantal cellen van 250 meter dat gevuld is.";
+			parameter<meter>   afstand_max            := max(Zonder/afstand), Descr = "Controlegetal: de grootste afstand waarover een waarde is overgenomen.";
+		}
+
+		parameter<String> Vulling_Versie := '837', Descr = "Sleutel voor de vulling in Kaart_T in de fingerprint van de opbrengstdervingskaarten (#837). Een andere waarde dan in het zijbestand maakt die kaarten opnieuw, dus de waarde verandert mee met
+					de vulling.";
+
+		container Referentie //basisjaar
+		{
+			container          GHG_2017_TR29_11_src            := Kaart_T('%RS_Lb_DataDir%/Water/Grondwaterstanden/Huidig/GHG_REF2017BP18_tijdreeks1929-2011.tif');
+			container          GLG_2017_TR29_11_src            := Kaart_T('%RS_Lb_DataDir%/Water/Grondwaterstanden/Huidig/GLG_REF2017BP18_tijdreeks1929-2011.tif');
+			container          GHG_2017_TR74_03_src            := Kaart_T('%RS_Lb_DataDir%/Water/Grondwaterstanden/Huidig/GHG_REF2017BP18_tijdreeks1974-2003.tif');
+			container          GLG_2017_TR74_03_src            := Kaart_T('%RS_Lb_DataDir%/Water/Grondwaterstanden/Huidig/GLG_REF2017BP18_tijdreeks1974-2003.tif');
+
+			attribute<float32> GHG_2017_TR29_11      (rdc_25m) := GHG_2017_TR29_11_src/Result;
+			attribute<float32> GLG_2017_TR29_11      (rdc_25m) := GLG_2017_TR29_11_src/Result;
+			attribute<float32> GHG_2017_TR74_03      (rdc_25m) := GHG_2017_TR74_03_src/Result;
+			attribute<float32> GLG_2017_TR74_03      (rdc_25m) := GLG_2017_TR74_03_src/Result;
+
+			parameter<String>  Herkomst_TR29_11                := 'ghg=' + GHG_2017_TR29_11_src/Bestand + ';glg=' + GLG_2017_TR29_11_src/Bestand + ';gxg_fill=' + Vulling_Versie, Descr = "De bestanden achter GHG_2017_TR29_11 en GLG_2017_TR29_11 met hun vulling, in de vorm van de fingerprint van de opbrengstdervingskaarten; de leveringen hieronder nemen hem over voor het anker 2017.";
+
+			attribute<float32> GLG_2017_TR29_11_Bron (rdc_25m) := GLG_2017_TR29_11_src/Bron[rdc_25m/rdc_250m_rel], Descr = "De kale levering zonder vulling, voor lezers die null als ontbrekende kennis willen zien, zoals de veenreserve in de koolstofboekhouding.";
+		}
+		container BAU
+		{
+			container          GHG_2050_src       := Kaart_T('%RS_Lb_DataDir%/Water/Grondwaterstanden/BAU1/GHG_W2050BP18_tijdreeks1929-2011.tif');
+			container          GLG_2050_src       := Kaart_T('%RS_Lb_DataDir%/Water/Grondwaterstanden/BAU1/GLG_W2050BP18_tijdreeks1929-2011.tif');
+			container          GHG_2085_src       := Kaart_T('%RS_Lb_DataDir%/Water/Grondwaterstanden/BAU1/GHG_W2085BP18_tijdreeks1974-2003.tif');
+			container          GLG_2085_src       := Kaart_T('%RS_Lb_DataDir%/Water/Grondwaterstanden/BAU1/GLG_W2085BP18_tijdreeks1974-2003.tif');
+
+			attribute<float32> GHG_2017 (rdc_25m) := Referentie/GHG_2017_TR29_11;
+			attribute<float32> GLG_2017 (rdc_25m) := Referentie/GLG_2017_TR29_11;
+			attribute<float32> GHG_2050 (rdc_25m) := GHG_2050_src/Result;
+			attribute<float32> GLG_2050 (rdc_25m) := GLG_2050_src/Result;
+			attribute<float32> GHG_2085 (rdc_25m) := GHG_2085_src/Result;
+			attribute<float32> GLG_2085 (rdc_25m) := GLG_2085_src/Result;
+
+			parameter<String>  Herkomst_2017      := Referentie/Herkomst_TR29_11, Descr = "Waar de GHG- en GLG-kaart van elk anker vandaan komen, als deel van de fingerprint van de opbrengstdervingskaarten (BaseData/Landbouw/Yield_Reduction/OpbrengstenDerving_T). De drie
+						volgen de bronnen van de kaarten hierboven: wijst een kaart naar een andere bron, dan hoort zijn herkomst mee te veranderen.";
+			parameter<String>  Herkomst_2050      := 'ghg=' + GHG_2050_src/Bestand + ';glg=' + GLG_2050_src/Bestand + ';gxg_fill=' + Vulling_Versie;
+			parameter<String>  Herkomst_2085      := 'ghg=' + GHG_2085_src/Bestand + ';glg=' + GLG_2085_src/Bestand + ';gxg_fill=' + Vulling_Versie;
+		}
+		container BAU2
+		{
+			container          GHG_2050_src       := Kaart_T('%RS_Lb_DataDir%/Water/Grondwaterstanden/BAU2/GHG_R2050BP18_tijdreeks1929-2011.tif');
+			container          GLG_2050_src       := Kaart_T('%RS_Lb_DataDir%/Water/Grondwaterstanden/BAU2/GLG_R2050BP18_tijdreeks1929-2011.tif');
+			container          GHG_2085_src       := Kaart_T('%RS_Lb_DataDir%/Water/Grondwaterstanden/BAU2/GHG_R2085BP18_tijdreeks1974-2003.tif');
+			container          GLG_2085_src       := Kaart_T('%RS_Lb_DataDir%/Water/Grondwaterstanden/BAU2/GLG_R2085BP18_tijdreeks1974-2003.tif');
+
+			attribute<float32> GHG_2017 (rdc_25m) := Referentie/GHG_2017_TR29_11;
+			attribute<float32> GLG_2017 (rdc_25m) := Referentie/GLG_2017_TR29_11;
+			attribute<float32> GHG_2050 (rdc_25m) := GHG_2050_src/Result;
+			attribute<float32> GLG_2050 (rdc_25m) := GLG_2050_src/Result;
+			attribute<float32> GHG_2085 (rdc_25m) := GHG_2085_src/Result;
+			attribute<float32> GLG_2085 (rdc_25m) := GLG_2085_src/Result;
+
+			parameter<String>  Herkomst_2017      := Referentie/Herkomst_TR29_11, Descr = "Zie BAU/Herkomst_2017.";
+			parameter<String>  Herkomst_2050      := 'ghg=' + GHG_2050_src/Bestand + ';glg=' + GLG_2050_src/Bestand + ';gxg_fill=' + Vulling_Versie;
+			parameter<String>  Herkomst_2085      := 'ghg=' + GHG_2085_src/Bestand + ';glg=' + GLG_2085_src/Bestand + ';gxg_fill=' + Vulling_Versie;
+		}
+	}
+
+	#include<WBS.dms>
+	
+	#include<dijkring.dms>
+	#include<TeDroog.dms>
+	#include<TeNat.dms>
+	#include<TeZout.dms>
+	#include<TeSlap.dms>
+	#include<TeGevaarlijk.dms>
+	#include<RuimteVoorRivierafvoer.dms>
+	
+	container Risicozonering
+	: Descr = "De overstromingsgevaarzonering zoals aangeleverd, en de omzetting daarvan naar het modelraster."
+	{
+		container Bron
+		: Descr = "De aangeleverde tif. Ligt 5 m naast het RD-25m-raster (celoffset -22,2 en -160,2) en heeft tegels van 128x128, dus GeoDMS schuift hem naar de dichtstbijzijnde cel en waarschuwt daarover. Alleen nog nodig om met Maak de tif te genereren."
+		{
+			attribute<Classifications/Overstromingsgevaarzonering/zoneringK> Overstromingsgevaarzonering (rdc_25m)
+			:	StorageType = "gdal.grid"
+			,	Source      = "Deltares-5, 3 juli 2022 per email"
+			,	url         = "%RSo_DataDir%/Omgeving/Water/Overstromingsgevaarzonering/Overstromingsgevaarzonering_beleidsregimes_en_constraints_voor_ruimtescanner_ks.pdf"
+			,	StorageName = "%RSo_DataDir%/Omgeving/Water/Overstromingsgevaarzonering/Risicozonering_010722.tif";
+		}
+
+		container Maak
+		: Descr = "Zet de bron eenmalig om naar een getegelde, LZW-gecomprimeerde tif op het modelraster, met dezelfde afronding die GeoDMS nu bij het inlezen maakt. Draai dit met StudyArea = Nederland, want de tif beslaat het hele land."
+		{
+			parameter<Bool>   IsNederland := lowercase(/ModelParameters/StudyArea) == 'nederland', Descr = "Bewaakt dat de tif niet per ongeluk met een provincie als studiegebied wordt weggeschreven.";
+
+			attribute<Classifications/Overstromingsgevaarzonering/zoneringK> Overstromingsgevaarzonering (rdc_25m) := Bron/Overstromingsgevaarzonering
+			,	StorageName = "%RSo_DataDir%/Omgeving/Water/Overstromingsgevaarzonering/Risicozonering_010722_025m_NL_rdc_uint8.tif"
+			,	StorageType = "gdalwrite.grid"
+			,	IntegrityCheck = "IsNederland";
+
+			parameter<String> Generate    := 'Ready', ExplicitSuppliers = "/SourceData/Water/Risicozonering/Maak/Overstromingsgevaarzonering", Descr = "Volledig gekwalificeerd pad met opzet: op ouderniveau staat een gelijknamig leesitem, en een ongekwalificeerde naam zou daar stil naartoe oplossen zodra dit schrijfitem verdwijnt of wordt hernoemd.";
+		}
+	}
+
+	attribute<Classifications/Overstromingsgevaarzonering/zoneringK> Overstromingsgevaarzonering (rdc_25m)
+	:	Source          = "Deltares-5, 3 juli 2022 per email"
+	,	url             = "%RSo_DataDir%/Omgeving/Water/Overstromingsgevaarzonering/Overstromingsgevaarzonering_beleidsregimes_en_constraints_voor_ruimtescanner_ks.pdf"
+	,	StorageName     = "%RSo_DataDir%/Omgeving/Water/Overstromingsgevaarzonering/Risicozonering_010722_025m_NL_rdc_uint8.tif"
+	,	StorageReadOnly = "true";
+	
+	attribute<Bool>    PrimaireWaterkeringen      (rdc_100m)
+	:	Label       = "Ontkoppeld bestand Primaire waterkeringen"
+	,	Source      = "berekening van item result 5 februari 2019 GeoDMS 7.188 https://pbl.sliksvn.com/ruimtescanner/PBL/ProjDir/branches/RSL17 5513 https://pbl.sliksvn.com/ruimtescanner/PBLSourceData/Trunk/LUMOS 5508"
+	,	StorageName = "%RSo_DataDir%/Omgeving/Water/Primaire_waterkeringen_ontkoppeld.tif";
+	
+	attribute<meter>   MaximaleWaterdiepteNederland_Kaart4 (rdc_25m) // Dit is de diepte vanaf kleine kans (= 1/1000 jaar of hoger). Zie: https://www.klimaateffectatlas.nl/nl/overstromingsdiepte
+	: StorageName     = "%RSo_DataDir%/Omgeving/Water/Schade/MaximaleWaterdiepteNederland_Kaart4.tif"
+	, StorageReadOnly = "TRUE"
+	, Source          = "item /LIWO_Basis/MaximaleWaterdiepteNederland_Kaart4.tif. Ontvangen van Deltares-3 op 30 augustus 2022"
+	, Descr          = "MaximaleWaterdiepteNederland Kaart";
+	
+	attribute<Meter>   Waterdiepte_A_PrimairOnbeschermd_src (rdc_5m)
+	: StorageName     = "%RSo_DataDir%/Omgeving/Water/Waterdiepte_LIWO/MaximaleWaterdiepte_A_PrimairOnbeschermd_Kaart5_masked.tif"
+	, StorageReadOnly = "TRUE"
+	, Descr           = "Het gaat om de overstromingsdieptekaarten genoemd in tabel 2-1 op blz 12 van bijgesloten rapport. 
+							Het kaartnummer (4 of 5) heeft betrekking op de overstromingskansen.  Het cijfer (A, B of C) heeft betrekking op het type overstroming: a) 
+							vanuit hoofdwatersysteem, buitendijks/ombeschermd; B) vanuit hoofdwatersysteem, binnendijks/beschermd; C) vanuit regionaal watersysteem, binnendijks/beschermd."
+	, Source          = "Ontvangen van Deltares 2026-01-29";
+	
+	attribute<Meter>   Waterdiepte_B_PrimairBeschermd_src (rdc_5m)
+	: StorageName     = "%RSo_DataDir%/Omgeving/Water/Waterdiepte_LIWO/MaximaleWaterdiepte_B_PrimairBeschermd_Kaart5_masked.tif"
+	, StorageReadOnly = "TRUE"
+	, Descr           = "Het gaat om de overstromingsdieptekaarten genoemd in tabel 2-1 op blz 12 van bijgesloten rapport. 
+							Het kaartnummer (4 of 5) heeft betrekking op de overstromingskansen.  Het cijfer (A, B of C) heeft betrekking op het type overstroming: a) 
+							vanuit hoofdwatersysteem, buitendijks/ombeschermd; B) vanuit hoofdwatersysteem, binnendijks/beschermd; C) vanuit regionaal watersysteem, binnendijks/beschermd."
+	, Source          = "Ontvangen van Deltares 2026-01-29";
+	
+	attribute<Meter>   Waterdiepte_C_RegionaalBeschermd_src (rdc_5m)
+	: StorageName     = "%RSo_DataDir%/Omgeving/Water/Waterdiepte_LIWO/MaximaleWaterdiepte_C_RegionaalBeschermd_Kaart4_masked.tif"
+	, StorageReadOnly = "TRUE"
+	, Descr           = "Het gaat om de overstromingsdieptekaarten genoemd in tabel 2-1 op blz 12 van bijgesloten rapport. 
+							Het kaartnummer (4 of 5) heeft betrekking op de overstromingskansen.  Het cijfer (A, B of C) heeft betrekking op het type overstroming: a) 
+							vanuit hoofdwatersysteem, buitendijks/ombeschermd; B) vanuit hoofdwatersysteem, binnendijks/beschermd; C) vanuit regionaal watersysteem, binnendijks/beschermd."
+	, Source          = "Ontvangen van Deltares 2026-01-29";
+	
+	attribute<Meter>   Write_Waterdiepte_A_PrimairOnbeschermd (AdminDomain) := mean(Waterdiepte_A_PrimairOnbeschermd_src == -9999f ? null_f : Waterdiepte_A_PrimairOnbeschermd_src, rdc_5m/AdminDomain_rel), StorageName     = "%RSo_DataDir%/Omgeving/Water/Waterdiepte_LIWO/MaximaleWaterdiepte_A_RegionaalBeschermd_Kaart4_25m.tif", StorageType = "gdalwrite.grid";
+	attribute<Meter>   Write_Waterdiepte_B_PrimairBeschermd (AdminDomain) := mean(Waterdiepte_B_PrimairBeschermd_src == -9999f ? null_f : Waterdiepte_B_PrimairBeschermd_src, rdc_5m/AdminDomain_rel), StorageName     = "%RSo_DataDir%/Omgeving/Water/Waterdiepte_LIWO/MaximaleWaterdiepte_B_PrimairBeschermd_Kaart5_25m.tif", StorageType = "gdalwrite.grid";
+	attribute<Meter>   Write_Waterdiepte_C_RegionaalBeschermd (AdminDomain) := mean(Waterdiepte_C_RegionaalBeschermd_src == -9999f ? null_f : Waterdiepte_C_RegionaalBeschermd_src, rdc_5m/AdminDomain_rel), StorageName     = "%RSo_DataDir%/Omgeving/Water/Waterdiepte_LIWO/MaximaleWaterdiepte_C_RegionaalBeschermd_Kaart4_25m.tif", StorageType = "gdalwrite.grid";
+
+	attribute<Meter>   Waterdiepte_A_PrimairOnbeschermd (AdminDomain) : StorageName     = "%RSo_DataDir%/Omgeving/Water/Waterdiepte_LIWO/MaximaleWaterdiepte_A_RegionaalBeschermd_Kaart4_25m.tif", StorageType = "gdal.grid";
+	attribute<Meter>   Waterdiepte_B_PrimairBeschermd (AdminDomain) : StorageName     = "%RSo_DataDir%/Omgeving/Water/Waterdiepte_LIWO/MaximaleWaterdiepte_B_PrimairBeschermd_Kaart5_25m.tif", StorageType = "gdal.grid";
+	attribute<Meter>   Waterdiepte_C_RegionaalBeschermd (AdminDomain) : StorageName     = "%RSo_DataDir%/Omgeving/Water/Waterdiepte_LIWO/MaximaleWaterdiepte_C_RegionaalBeschermd_Kaart4_25m.tif", StorageType = "gdal.grid";
+	
+	attribute<Meter>   Waterdiepte_A_PrimairOnbeschermd_Plausibel (AdminDomain) := IsDefined(Waterdiepte_A_PrimairOnbeschermd) && Waterdiepte_A_PrimairOnbeschermd > MaxPlausibeleOverstromingsdiepte ? null_f : Waterdiepte_A_PrimairOnbeschermd;
+	attribute<Meter>   Waterdiepte_B_PrimairBeschermd_Plausibel (AdminDomain) := IsDefined(Waterdiepte_B_PrimairBeschermd)   && Waterdiepte_B_PrimairBeschermd   > MaxPlausibeleOverstromingsdiepte ? null_f : Waterdiepte_B_PrimairBeschermd;
+	attribute<Meter>   Waterdiepte_C_RegionaalBeschermd_Plausibel (AdminDomain) := IsDefined(Waterdiepte_C_RegionaalBeschermd) && Waterdiepte_C_RegionaalBeschermd > MaxPlausibeleOverstromingsdiepte ? null_f : Waterdiepte_C_RegionaalBeschermd, Descr = "De drie LIWO-kaarten ontdaan van de onzinwaarden, met dezelfde grens als Dieptekaart hieronder; de kaarten waar de overstromingsschade uit leest, in
+				Templates/Indicatoren/SSM2017_Overstromingsschades/Parameters.dms. Alleen de C-kaart heeft onzinwaarden, die in de schadefunctie op het tabelmaximum begrenzen en de maximale schadefactor op
+				gewoon land leveren; A en B krijgen dezelfde behandeling zodat de regel dat de schade met plausibele dieptes rekent per constructie geldt.";
+
+	parameter<Meter>   MaxPlausibeleOverstromingsdiepte      := /ModelParameters/Advanced/MaxPlausibeleOverstromingsdiepte, Descr = "Bovengrens waarboven een waarde in deze kaarten geen overstromingsdiepte meer kan zijn maar corrupte brondata; de waarde staat in ModelParameters/Advanced. De C-kaart bevat cellen met
+				waarden tot 147 miljoen meter op gewoon land, terwijl de diepste plausibele waarde ruim onder de honderd meter ligt, dus de precieze grens maakt niet uit. Vervalt zodra Deltares een
+				gecorrigeerde C-kaart levert.";
+
+	attribute<Meter>   Dieptekaart0            (AdminDomain) := max_elem(Waterdiepte_A_PrimairOnbeschermd, Waterdiepte_B_PrimairBeschermd, Waterdiepte_C_RegionaalBeschermd), Descr = "Het elementgewijze maximum van de drie LIWO-kaarten, ongefilterd. Lees dit item niet rechtstreeks: het bevat
+				de onzinwaarden uit de C-kaart. Gebruik Dieptekaart.";
+
+	attribute<Meter>   Dieptekaart             (AdminDomain) := IsDefined(Dieptekaart0) && Dieptekaart0 > MaxPlausibeleOverstromingsdiepte ? null_f : Dieptekaart0, Descr = "De overstromingsdiepte zoals de zeef en de overstromingsschade hem lezen: het maximum van de drie kaarten, alleen ontdaan van de onzinwaarden. De grens van tien meter met null erboven die
+				hier stond hoorde bij de waterberging, waar diepte de maat is voor het bergbare volume, en staat nu als ModelParameters/Waterberging/Maximum_Waterschijf (#665); hier betekent null iets
+				anders dan een grote diepte, want de zeeftoets diepte > MaxOverstromingsdiepte geeft op null FALSE, zodat op de diepste bebouwing van het land geen pakket afviel terwijl de schade-indicator
+				diezelfde cellen als schadevrij boekte.";
+	
+	unit<UInt32> Waterberging
+	: StorageName     = "%RS_Lb_DataDir%/water/reservoirs_12.shp"
+	, StorageType     = "gdal.vect"
+	, StorageReadOnly = "TRUE"
+	, Source          = "Ontvangen van Deltares-2 op 16 juli 2024"
+	, DialogData      = "rdc_meter"
+	{
+		attribute<Bool> IsReservoir     (AdminDomain) := (reservoir == 'ja' ? TRUE : FALSE)[Per_AdminDomain];
+		attribute<.>    Per_AdminDomain (AdminDomain) := poly2grid(geometry, AdminDomain);
+	}
+	
+	// De kaarten hieronder komen uit de waterdieptekaart van 0,5 m van de Klimaateffectatlas (2026), op het raster van 25 m gebracht met
+	// batch/PiekbuiKaarten.py: per bui de waterschijf, de natte fractie en de diepte en de natte fractie op de wegas. De aannames staan
+	// in de gemeenschappelijke Descr hieronder, want de piekbuiberging-indicator leunt erop.
+
+	parameter<String> BuiAannames :=
+		"De simulaties zijn uitgevoerd met Rana, tot eind 2025 3Di geheten: een 2D-model met een rekengrid van 10 m in de bebouwde kom en 20 m daarbuiten, op hoogtegegevens van 0,5 m. Zes punten uit de technische documentatie bepalen wat de kaart wel en niet vertelt.
+
+			Buien. Het zijn standaardbuien uit de bijsluiter van de stresstest. De documentatie noemt een kans van 1:100 per jaar voor 70 mm in 1 uur en circa 1:1000 voor 155 mm in 2 uur. Hun intensiteit ligt vlak bij de bovengrens van de bandbreedte van de neerslag rond 2050, dus in het huidige klimaat zijn ze zeldzamer.
+
+			Riool. Op verhard oppervlak en daken in de bebouwde kom verdwijnt eerst 7 mm als berging en daarna 30 mm per uur als afvoer, tijdens en na de bui en zonder maximum aan het volume. Elk stelsel is in werkelijkheid anders, en overstorten die water terug op straat brengen zitten er niet in.
+
+			Simulatieduur. De kaart geeft de MAXIMAAL OPGETREDEN waterdiepte over de bui plus 4 droge uren. Het maximum treedt per cel op een eigen moment op, dus een som van celmaxima is geen volume dat ergens tegelijk op straat staat. Zie #741 voor wat dat betekent voor de piekbuiberging-indicator.
+
+			Oppervlaktewater. Het systeem is vereenvoudigd: poldergemalen voeren af met 14 mm per dag en het samenspel van stuwen en gemalen zit er niet in. Het BGT-water zelf heeft in de levering geen waarde en telt hier als droog, dus water dat het oppervlaktewater bereikt zit niet in de kaart, en extra berging op datzelfde oppervlaktewater kan de opgave uit deze kaart niet verkleinen.
+
+			Hoogtemodel en panden. Per deelgebied de meest recente AHN, AHN4 tot en met 6. Panden uit de 3D BAG staan op hun vloerpeil plus 10 m, met als vloerpeil het 75e percentiel van de hoogte direct rondom het pand, dus onder een pand staat geen water. Wat de allocatie later bouwt zit niet in de kaart.
+
+			Schaal. Alleen lokale effecten: water dat meer dan enkele kilometers aflegt kan het model niet goed berekenen."
+	, Descr = "Gedeelde toelichting bij de dieptekaarten hieronder. Staat als parameter en niet per kaart als tekst, zodat de aannames op een plek staan.";
+
+	attribute<Meter> WaterdiepteBijHevigeNeerslag_70mm_1h (AdminDomain)
+	: StorageName     = "%RSo_DataDir%/Omgeving/Water/WaterdiepteBijHevigeNeerslag_v20260810/70mm_1h_Waterschijf_25m.tif"
+	, StorageReadOnly = "TRUE"
+	, Descr           = "De waterschijf in m na een bui van 70 mm in 1 uur: het volume in de cel gedeeld door het oppervlak van de cel. Zie BuiAannames hierboven voor wat de kaart voorstelt."
+	, Source          = "Klimaateffectatlas (2026), Waterdiepte bij korte extreme regen, versie v20260810, CC BY 4.0; op 25 m gebracht met batch/PiekbuiKaarten.py, zie het bestand _meta.txt naast de kaart"
+	, URL             = "https://www.klimaateffectatlas.nl/nl/download-data-waterdiepte-bij-hevige-neerslag";
+
+	attribute<Meter> WaterdiepteBijHevigeNeerslag_155mm_2h (AdminDomain)
+	: StorageName     = "%RSo_DataDir%/Omgeving/Water/WaterdiepteBijHevigeNeerslag_v20260810/155mm_2h_Waterschijf_25m.tif"
+	, StorageReadOnly = "TRUE"
+	, Descr           = "De waterschijf in m na een bui van 155 mm in 2 uur: het volume in de cel gedeeld door het oppervlak van de cel. Zie BuiAannames hierboven voor wat de kaart voorstelt; deze kaart levert de opgave, want ModelParameters/Piekbuiberging/Bui_ref staat erop."
+	, Source          = "Klimaateffectatlas (2026), Waterdiepte bij korte extreme regen, versie v20260810, CC BY 4.0; op 25 m gebracht met batch/PiekbuiKaarten.py, zie het bestand _meta.txt naast de kaart"
+	, URL             = "https://www.klimaateffectatlas.nl/nl/download-data-waterdiepte-bij-hevige-neerslag";
+
+	attribute<Float32> FractieNat_70mm_1h (AdminDomain)
+	: StorageName     = "%RSo_DataDir%/Omgeving/Water/WaterdiepteBijHevigeNeerslag_v20260810/70mm_1h_FractieNat_25m.tif"
+	, StorageReadOnly = "TRUE"
+	, Descr           = "Het aandeel van de cel dat nat is na een bui van 70 mm in 1 uur. De waterschijf gedeeld door deze fractie is de diepte op het natte deel."
+	, Source          = "Klimaateffectatlas (2026), Waterdiepte bij korte extreme regen, versie v20260810, CC BY 4.0; op 25 m gebracht met batch/PiekbuiKaarten.py, zie het bestand _meta.txt naast de kaart"
+	, URL             = "https://www.klimaateffectatlas.nl/nl/download-data-waterdiepte-bij-hevige-neerslag";
+
+	attribute<Float32> FractieNat_155mm_2h (AdminDomain)
+	: StorageName     = "%RSo_DataDir%/Omgeving/Water/WaterdiepteBijHevigeNeerslag_v20260810/155mm_2h_FractieNat_25m.tif"
+	, StorageReadOnly = "TRUE"
+	, Descr           = "Het aandeel van de cel dat nat is na een bui van 155 mm in 2 uur. De waterschijf gedeeld door deze fractie is de diepte op het natte deel."
+	, Source          = "Klimaateffectatlas (2026), Waterdiepte bij korte extreme regen, versie v20260810, CC BY 4.0; op 25 m gebracht met batch/PiekbuiKaarten.py, zie het bestand _meta.txt naast de kaart"
+	, URL             = "https://www.klimaateffectatlas.nl/nl/download-data-waterdiepte-bij-hevige-neerslag";
+
+	attribute<Meter> DiepteOpWeg_70mm_1h (AdminDomain)
+	: StorageName     = "%RSo_DataDir%/Omgeving/Water/WaterdiepteBijHevigeNeerslag_v20260810/70mm_1h_DiepteOpWeg_NWB20251101_25m.tif"
+	, StorageReadOnly = "TRUE"
+	, Descr           = "De gemiddelde diepte op de wegas in de cel na een bui van 70 mm in 1 uur, met droog als nul. De cel van 25 m zou de plas naast de weg meetellen, daarom is deze kaart op de pixels van 0,5 m onder de as afgelezen."
+	, Source          = "Klimaateffectatlas (2026), Waterdiepte bij korte extreme regen, versie v20260810, CC BY 4.0; op 25 m gebracht met batch/PiekbuiKaarten.py, zie het bestand _meta.txt naast de kaart; wegen uit het NWB van 2025-11-01"
+	, URL             = "https://www.klimaateffectatlas.nl/nl/download-data-waterdiepte-bij-hevige-neerslag";
+
+	attribute<Meter> DiepteOpWeg_155mm_2h (AdminDomain)
+	: StorageName     = "%RSo_DataDir%/Omgeving/Water/WaterdiepteBijHevigeNeerslag_v20260810/155mm_2h_DiepteOpWeg_NWB20251101_25m.tif"
+	, StorageReadOnly = "TRUE"
+	, Descr           = "De gemiddelde diepte op de wegas in de cel na een bui van 155 mm in 2 uur, met droog als nul. De cel van 25 m zou de plas naast de weg meetellen, daarom is deze kaart op de pixels van 0,5 m onder de as afgelezen."
+	, Source          = "Klimaateffectatlas (2026), Waterdiepte bij korte extreme regen, versie v20260810, CC BY 4.0; op 25 m gebracht met batch/PiekbuiKaarten.py, zie het bestand _meta.txt naast de kaart; wegen uit het NWB van 2025-11-01"
+	, URL             = "https://www.klimaateffectatlas.nl/nl/download-data-waterdiepte-bij-hevige-neerslag";
+
+	attribute<Float32> FractieNatOpWeg_70mm_1h (AdminDomain)
+	: StorageName     = "%RSo_DataDir%/Omgeving/Water/WaterdiepteBijHevigeNeerslag_v20260810/70mm_1h_FractieNatOpWeg_NWB20251101_25m.tif"
+	, StorageReadOnly = "TRUE"
+	, Descr           = "Het aandeel van de wegas in de cel dat nat is na een bui van 70 mm in 1 uur."
+	, Source          = "Klimaateffectatlas (2026), Waterdiepte bij korte extreme regen, versie v20260810, CC BY 4.0; op 25 m gebracht met batch/PiekbuiKaarten.py, zie het bestand _meta.txt naast de kaart; wegen uit het NWB van 2025-11-01"
+	, URL             = "https://www.klimaateffectatlas.nl/nl/download-data-waterdiepte-bij-hevige-neerslag";
+
+	attribute<Float32> FractieNatOpWeg_155mm_2h (AdminDomain)
+	: StorageName     = "%RSo_DataDir%/Omgeving/Water/WaterdiepteBijHevigeNeerslag_v20260810/155mm_2h_FractieNatOpWeg_NWB20251101_25m.tif"
+	, StorageReadOnly = "TRUE"
+	, Descr           = "Het aandeel van de wegas in de cel dat nat is na een bui van 155 mm in 2 uur."
+	, Source          = "Klimaateffectatlas (2026), Waterdiepte bij korte extreme regen, versie v20260810, CC BY 4.0; op 25 m gebracht met batch/PiekbuiKaarten.py, zie het bestand _meta.txt naast de kaart; wegen uit het NWB van 2025-11-01"
+	, URL             = "https://www.klimaateffectatlas.nl/nl/download-data-waterdiepte-bij-hevige-neerslag";
+
+	attribute<float32> kwel_1996_2003_average0 (AdminDomain)
+	: StorageName     = "%RS_Lb_DataDir%/Water/kwel_1996_2003_average_mmd_l1.tif"
+	, StorageReadOnly = "TRUE"
+	, Descr           = "negatief = wegzijging; positief = kwel"
+	, Source          = "Ontvangen van Deltares 2026-05-21"; 
+	attribute<float32> kwel_1996_2003_average  (AdminDomain) := kwel_1996_2003_average0 > 1000000f ? null_f : kwel_1996_2003_average0;
+
+}
