@@ -25,7 +25,7 @@ The test is meant to exercise all mechanics of the model for the whole of the Ne
 
 batch/full.py runs the chain of the production script batch/RunAllocatie.ps1 of RSopen, every step in its own GeoDmsRun: a step reads files the previous step wrote, and GeoDMS binds a file it reads when it loads the config. StandAllocatieOntkoppeld and VariantDataOntkoppeld are TRUE in every step.
 
-A full run leaves t643 out: it runs only on request, with `-tests t643`, until it has run green on the test machine with its source data in place (`_ON_DEMAND_TESTS` in batch/full.py).
+t643 is part of a full run since its first green run on the test machine, OVSRV05, on 7 December 2026; its references in batch/generic/references.json come from that run.
 
 | row | item | time (min) | peak commit (GB) |
 |---|---|---|---|
@@ -38,7 +38,7 @@ A full run leaves t643 out: it runs only on request, with `-tests t643`, until i
 | t643_3_RSopen_Allocatie_Y2050 | /Allocatie/WLO_hoog_BAU/Zichtjaren/Y2050/Impl/Generate | 22 | 252 |
 | t643_4_RSopen_Uitkomsten | /t643_RSopen/result_json | 0.2 | 4 |
 
-The times and the peaks (the peak committed memory of the report) are from a national run of t643 through full.py with GeoDMS 20.31.0.m on 7 December 2026, on a machine with 128 GB RAM and a commit limit of 616 GB; the whole chain took 79 minutes. The allocations commit far more than the RAM, so a machine with less RAM needs a page file that brings its commit limit well above 250 GB, and it will run slower. The timeouts in batch/generic/profiler.py allow for that.
+The times and the peaks (the peak committed memory of the report) are from a national run of t643 through full.py with GeoDMS 20.31.0.m on 7 December 2026, on a machine with 128 GB RAM and a commit limit of 616 GB; the whole chain took 79 minutes. The allocations commit far more than the RAM, so a machine with less RAM needs a page file that brings its commit limit well above 250 GB, and it will run slower. The timeouts in batch/generic/profiler.py allow for that. On OVSRV05, with 64 GB RAM and a commit limit of 455 GB, the same chain took 133 minutes on 7 December 2026: base data 4, 3 and 13 min, variant data 14 and 11 min, each allocation 45 min at about 244 GB committed, the measurement 19 s.
 
 The first step removes the project folder under LocalDataDirRegression, so every round starts from the source data.
 
@@ -49,3 +49,10 @@ The measurement reads only written files: the base year state from BaseData and 
 The config reads its source data from three folders with the layout of the Object Vision Stack: RSopen, RS_Landbouw and RSopen_Priv. batch/full.py points the parameters RSo_DataDir, RS_Lb_DataDir and PrivDataDir of ConfigSettings/Overridable to RegressionTestsAltSourceDataDir/RSopen_v2026H2/RSopen, /RS_Landbouw and /RSopen_Priv, so that t641 keeps its 2025 data.
 
 The MMD stores in these folders have the form of GeoDMS 20.29 and later, with the extension .mmddata on every data file, and a build before 20.29 cannot read them; the config itself demands 20.24 or newer (IntegrityCheck on its root). batch/full.py therefore adds the rows only for 20.29 and newer. Copy the three folders from the Stack as they are since 7 December 2026, when its stores were converted to this form.
+
+Copy them to a folder of their own instead of reading the Stack folder directly: the Stack client can replace a file at any moment, and it downloads a placeholder only when it is read, which makes the first run slow and its times worthless. Then check the copy against the Stack, because the Stack client leaves out two kinds of files without a message:
+
+- files whose name starts with a dot, as long as Ignore hidden files is on (ignoreHiddenFiles=true in stack.cfg, the default). Every fss store then misses its root file .dmsdata, and BaseData_Run3 stops on OpenFile('.../Vastgoed/PHN_20230101.fss/.dmsdata'). The root files exist only for the PHN stores and the three stores in Omgeving/ODs_Buurten; the two NVM WP4.fss stores have none and need none.
+- files larger than 4 GiB, which stayed placeholders on OVSRV05 until they were made available offline by hand: Grondgebruik/BGT/20260819.mmd/geometry.mmddata.seq and Grondgebruik/BRT/top10nl_Compleet-20260601.gpkg.
+
+A hash comparison with the Stack folder does not find the first kind, because the Stack misses those files too: compare the number of files and the bytes per folder with a machine where t643 runs green.

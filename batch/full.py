@@ -251,9 +251,10 @@ def get_regression_test_paths(local_machine_parameters:dict) -> dict:
     return regression_test_paths
 
 # Tests that a full run leaves out: they run only when a -tests filter names them, as in
-# '-tests t643' or '-tests t643_3', and not with '-tests t64'. t643 stays on request until it has
-# run green on the test machine with its source data in place; t406 until its source data is in place.
-_ON_DEMAND_TESTS = ("t643", "t406")
+# '-tests t406' or '-tests t406_4', and not with '-tests t40'. t406 stays on request until it has
+# run green on the test machine with its source data in place. t643 left this list after its first
+# green run on OVSRV05 (7 December 2026).
+_ON_DEMAND_TESTS = ("t406",)
 
 def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression_test_paths:dict, result_paths:dict, version:str, MT1:str, MT2:str, MT3:str, SP:str="") -> list:
     exps = []
@@ -452,8 +453,7 @@ def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression
     # its tifs. The 2026 source data (RSopen, RS_Landbouw, RSopen_Priv) has its own folder, so t641
     # keeps its 2025 data. Its MMD stores have the form of GeoDMS 20.29, data files with the
     # extension .mmddata, which an older build cannot read (the config itself demands >= 20.24);
-    # builds before 20.29 leave these cells "not run". A full run leaves t643 out: it runs only with
-    # -tests t643 (_ON_DEMAND_TESTS).
+    # builds before 20.29 leave these cells "not run".
     _RSOPEN_2026_MIN_VERSION = (20, 29, 0)
     if not _vm or tuple(int(g) for g in _vm.groups()) >= _RSOPEN_2026_MIN_VERSION:
         _rs643_keys = ("GEODMS_Overridable_RSo_DataDir", "GEODMS_Overridable_RS_Lb_DataDir", "GEODMS_Overridable_PrivDataDir",
