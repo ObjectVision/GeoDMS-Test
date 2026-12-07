@@ -182,6 +182,9 @@ def _add_thousand_separators(text:str) -> str:
     parts = re.split(r"(<[^>]*>)", text)
     return "".join(p if i % 2 else _fmt(p) for i, p in enumerate(parts))
 
+# Keys of a parsed result that are no indicator lines: verdict pill / under title / metadata / cell flags
+_INDICATOR_NON_LINES = ("result", "description", "issue", "_epoch_changed", "_is_ref", "_ref_lin", "_epoch_hover", "_ref_note", "_ref_srcs", "_ref_pending", "_limited")
+
 def get_indicator_part_from_parsed_results(parsed_results:dict)->list:
     # Render each indicator's VALUE (the label lives in the value, set by the test's
     # result_html) -- not "tagname: value", so no underscored tag names leak into the
@@ -192,7 +195,7 @@ def get_indicator_part_from_parsed_results(parsed_results:dict)->list:
     # shows as a red (failing) line via the status. So it is driven by _epoch_changed.
     set_indicator_flag = bool(parsed_results.get("_epoch_changed", [False])[0])
     for indicator in parsed_results:
-        if indicator in ("result", "description", "issue", "_epoch_changed", "_is_ref", "_ref_lin", "_epoch_hover", "_ref_note", "_ref_srcs", "_ref_pending", "_limited"):  # verdict pill / under title / metadata / cell flags
+        if indicator in _INDICATOR_NON_LINES:
             continue
         value = _add_thousand_separators(parsed_results[indicator][0])
         status = parsed_results[indicator][1]
@@ -288,14 +291,20 @@ def _dur_thresholds(baseline):
             return warn, bad
     return 1.05, 1.13   # >= 1 hour: >=5% warn / >=13% bad
 
-def get_table_regression_test_row(result_paths:dict, summary_row:list, header_row:list=None) -> str:
-    regression_test_row = get_table_row_title_html_template()
-    testname = summary_row[0]
-    testclass = testname.replace(" ", "_")
-    regression_test_row = regression_test_row.replace("@@@TESTNAME@@@", get_test_code(testname))
-    regression_test_row = regression_test_row.replace("@@@TESTNAME_RAW@@@", testname)
-    regression_test_row = regression_test_row.replace("@@@TESTCLASS@@@", testclass)
-    regression_test_row = regression_test_row.replace("@@@TESTDESC@@@", get_test_description(testname))
+def _signed_pct(cur, base):
+    p = round((cur / base - 1) * 100)
+    return f"+{p}%" if p >= 0 else f"−{-p}%"
+
+def _duration_class(value, baseline, completed=True):
+    return _perf_class(value, baseline, *_dur_thresholds(baseline), 10, completed=completed)   # graduated %, same-platform baseline (10s floor kills sub-floor wobble)
+
+def _memory_class(value, baseline, completed=True):
+    return _perf_class(value, baseline, 1.05, 1.13, 0.5, abs_warn=10, abs_bad=32, completed=completed)  # >=0.5GB, then >=5%/13% OR >=10/32 GB heavier (or >=5% / 10 GB lighter) than the same-platform baseline
+
+def _perf_baselines(summary_row:list, test_keys:list) -> tuple:
+    """The perf baseline of every cell of one row: (_baseline, _label, _perf_role), shared by a test row
+    and a model row. test_keys are the PERF_EPOCHS keys of the row (a test row has one, a model row its
+    own plus those of its steps)."""
     # perf baseline = ONE run per cell that both duration and memory are compared with, on the
     # SAME platform, and deliberately NOT the result reference: a value epoch says the RESULT
     # changed acceptably, not the speed, so it must not reset timing/memory (t641.2 got 11% slower
@@ -309,9 +318,11 @@ def get_table_regression_test_row(result_paths:dict, summary_row:list, header_ro
     # baseline is ONE build: the .m (or pre-20, flavorless) run, never its .c sibling, so the
     # choice doesn't hang on column order; Linux (.l) has its own chain: the oldest .l run and the
     # .l runs of the same epochs. NB columns run newest->oldest.
-    _test_key = get_test_code(testname).split(" ")[0].replace(".", "_")
     _global_epochs = PERF_EPOCHS.get("*", {})
-    _test_epochs = PERF_EPOCHS.get(_test_key, {})
+    _test_epochs = {}
+    for _key in test_keys:   # a model row has the epochs of each of its steps: one of them changes the work the model does
+        for _ver, _epoch in PERF_EPOCHS.get(_key, {}).items():
+            _test_epochs.setdefault(_ver, _epoch)
     _vkey = lambda v: _try_parse_version(v) or Version("0")
     def _chain(runs):
         """baseline runs among `runs` (newest->oldest): the epoch runs, then the first run"""
@@ -331,9 +342,6 @@ def get_table_regression_test_row(result_paths:dict, summary_row:list, header_ro
         return cands[0] if cands else None   # newest first; none = older than the first baseline
     def _label(cell):
         return (cell["version"] + ("." + cell["flavor"] if cell.get("flavor") else "")) if cell else ""
-    def _signed_pct(cur, base):
-        p = round((cur / base - 1) * 100)
-        return f"+{p}%" if p >= 0 else f"−{-p}%"
     def _perf_role(cell):
         """hover of the "perf" pill: why this run is a baseline, and for which versions"""
         chain = _chain_of(cell)
@@ -350,25 +358,48 @@ def get_table_regression_test_row(result_paths:dict, summary_row:list, header_ro
                     "the reference build" if ver == REFERENCE_BUILD else "oldest run of this test")
             role = f"timing/memory baseline {until} ({what})"
         return role + (f" — {note}" if note else "")
+    return _baseline, _label, _perf_role
+
+def _empty_cell_note(testname:str, header_row:list, col:int):
+    """Why a test was not run for the version of column `col`, when that is known and expected;
+    None otherwise. On the .l (Linux) flavor the heavy RAM-bound tests (t641 / t2000) are
+    auto-skipped on small hosts (issue #32), and a test that demands a GeoDMS version leaves the
+    older columns empty. Flavor and version come from the column header's coltag (folder name);
+    the cell itself carries no data."""
+    _note = None
+    _hcol = header_row[col] if (header_row is not None and col < len(header_row)) else None
+    _coltag = _hcol.get("coltag") if isinstance(_hcol, dict) else None
+    if _coltag and parse_folder_name(_coltag)[3] == "l":
+        _note = next((msg for tag, msg in _HEAVY_L_SKIP_NOTE.items() if tag in testname), None)
+    if _coltag and _note is None:
+        _parts = parse_folder_name(_coltag)
+        try:
+            _colver = (int(_parts[0]), int(_parts[1]), int(_parts[2]))
+        except ValueError:
+            _colver = None   # a local build is newer than any floor
+        if _colver is not None:
+            _note = next((msg for tag, (floor, msg) in _MIN_VERSION_NOTE.items() if tag in testname and _colver < floor), None)
+    return _note
+
+def get_table_regression_test_row(result_paths:dict, summary_row:list, header_row:list=None, group:str=None) -> str:
+    """The table row of one test. `group` is the model id (e.g. "t643") when the row is a step
+    under a model row (get_table_group_row): the row is then marked as a step, and its cells that
+    call for a look (not green, or off their baseline) are marked for the script that opens or
+    collapses the steps."""
+    regression_test_row = get_table_row_title_html_template()
+    testname = summary_row[0]
+    testclass = testname.replace(" ", "_")
+    regression_test_row = regression_test_row.replace("@@@TESTNAME@@@", get_test_code(testname))
+    regression_test_row = regression_test_row.replace("@@@TESTNAME_RAW@@@", testname)
+    regression_test_row = regression_test_row.replace("@@@TESTCLASS@@@", testclass)
+    regression_test_row = regression_test_row.replace("@@@TESTDESC@@@", get_test_description(testname))
+    # perf baseline of every cell of this row, see _perf_baselines
+    _test_key = get_test_code(testname).split(" ")[0].replace(".", "_")
+    _baseline, _label, _perf_role = _perf_baselines(summary_row, [_test_key])
     for _col, summary_col_row in enumerate(summary_row[1:], start=1):
         if not summary_col_row:
-            # An empty cell = the test was not run for this version. On the .l (Linux)
-            # flavor the heavy RAM-bound tests (t641 / t2000) are auto-skipped on
-            # small hosts -- annotate WHY (issue #32). Flavor comes from the column
-            # header's coltag (folder name); the cell itself carries no data.
-            _note = None
-            _hcol = header_row[_col] if (header_row is not None and _col < len(header_row)) else None
-            _coltag = _hcol.get("coltag") if isinstance(_hcol, dict) else None
-            if _coltag and parse_folder_name(_coltag)[3] == "l":
-                _note = next((msg for tag, msg in _HEAVY_L_SKIP_NOTE.items() if tag in testname), None)
-            if _coltag and _note is None:
-                _parts = parse_folder_name(_coltag)
-                try:
-                    _colver = (int(_parts[0]), int(_parts[1]), int(_parts[2]))
-                except ValueError:
-                    _colver = None   # a local build is newer than any floor
-                if _colver is not None:
-                    _note = next((msg for tag, (floor, msg) in _MIN_VERSION_NOTE.items() if tag in testname and _colver < floor), None)
+            # An empty cell = the test was not run for this version; say why when that is known
+            _note = _empty_cell_note(testname, header_row, _col)
             regression_test_row += get_empty_table_row_col_html(_note)
             continue
         table_col_header = get_table_row_col_html_template(result_paths, summary_col_row["log_filename"], summary_col_row["profile_figure_filename"])
@@ -384,8 +415,7 @@ def get_table_regression_test_row(result_paths:dict, summary_row:list, header_ro
         _pbl = _label(_pref)
         _completed = _ran_to_completion(status)   # only a completed run can be "faster"
         _base_dur = _pref["duration"] if _pref else 0
-        _dwarn, _dbad = _dur_thresholds(_base_dur)
-        _dcls = _perf_class(summary_col_row["duration"], _base_dur, _dwarn, _dbad, 10, completed=_completed)   # graduated %, same-platform baseline (10s floor kills sub-floor wobble)
+        _dcls = _duration_class(summary_col_row["duration"], _base_dur, _completed)
         _dval = format_duration(summary_col_row["duration"])
         table_col_header = table_col_header.replace("@@@DURATION@@@", f'<span class="{_dcls}" title="duration vs {_pbl}">{_dval}</span>' if _dcls else _dval)
 
@@ -411,7 +441,7 @@ def get_table_regression_test_row(result_paths:dict, summary_row:list, header_ro
         # dat blijft vergelijkbaar omdat een .l-cel alleen tegen een .l-run wordt gelegd.
         _cur_mem = summary_col_row["highest_commit"]
         _base_mem = _pref["highest_commit"] if _pref else 0
-        _mcls = _perf_class(_cur_mem, _base_mem, 1.05, 1.13, 0.5, abs_warn=10, abs_bad=32, completed=_completed)  # >=0.5GB, then >=5%/13% OR >=10/32 GB heavier (or >=5% / 10 GB lighter) than the same-platform baseline
+        _mcls = _memory_class(_cur_mem, _base_mem, _completed)
         _mval = f"cmt {fmt_gb(_cur_mem)} GB"
         _mtitle = f"peak committed memory (vms) vs {_pbl}"
         _mspan = f'<span title="peak physical memory (rss); stops at the test host\'s RAM once a run swaps">fys {fmt_gb(summary_col_row.get("highest_rss") or 0)} GB</span> &middot; '
@@ -425,6 +455,9 @@ def get_table_regression_test_row(result_paths:dict, summary_row:list, header_ro
         if _dcls:
             _pbadge += f'<span class="perfbadge {_dcls}" title="duration vs {_pbl}">dur {_signed_pct(summary_col_row["duration"], _base_dur)}</span>'
         table_col_header = table_col_header.replace("@@@PERF_BADGE@@@", _pbadge)
+        # a step cell that is red or orange, or off its baseline in time or memory (better or worse),
+        # opens the steps of its model (see toggle_group in the report script)
+        table_col_header = table_col_header.replace("@@@ATTN@@@", " attn" if group and (status_class != "ok" or _dcls or _mcls) else "")
         table_col_header = table_col_header.replace("@@@MAXTHREADS@@@", str(summary_col_row["max_threads"]))
         table_col_header = table_col_header.replace("@@@TOTALREAD@@@", fmt_gb(summary_col_row["total_read"]))
         table_col_header = table_col_header.replace("@@@TOTALWRITE@@@", fmt_gb(summary_col_row["total_write"]))
@@ -460,7 +493,7 @@ def get_table_regression_test_row(result_paths:dict, summary_row:list, header_ro
 
         regression_test_row += table_col_header
 
-    return f'<tr>{regression_test_row}</tr>\n'
+    return f'<tr class="step" data-grp="{group}">{regression_test_row}</tr>\n' if group else f'<tr>{regression_test_row}</tr>\n'
 
 TEST_DESCRIPTIONS = {
     "t010": "Operator/function test: exercises many DMS operators on the Operator config.",
@@ -474,6 +507,7 @@ TEST_DESCRIPTIONS = {
     "t200": "Grid: poly2grid of CBS land use (BBG) to a 10 m grid (NL).",
     "t300": "Read BAG XML files and parse polygon geometries.",
     "t301": "Derive residential type from BAG pand/vbo geometry; compare to reference.",
+    "t405": "NetworkModel PBL: prepare the input data, then a tiled model run without and one with fence, each with its indicator comparison.",
     "t405_1": "NetworkModel PBL, step 1: prepare input data.",
     "t405_2": "NetworkModel PBL, step 2.1: tiled model run without fence.",
     "t405_2_2": "NetworkModel PBL: indicator comparison of the no-fence run.",
@@ -481,8 +515,10 @@ TEST_DESCRIPTIONS = {
     "t405_3_2": "NetworkModel PBL: indicator comparison of the fenced run.",
     "t410": "NetworkModel EU: indicator results.",
     "t611": "Land Use Scanner demo: compare allocation results.",
+    "t641": "RSopen 2025 H2: generate the base data, then the land-use allocation for target year 2050 with its indicators.",
     "t641_1": "RSOpen: generate base data.",
     "t641_2": "RSOpen: land-use allocation for target year 2050.",
+    "t643": "RSopen v2026.12, all six sectors: base data and variant data, the allocation for 2040 and 2050, then the measurement of the result.",
     "t710": "2UP model: indicator results.",
     "t720": "2BURP model: indicator results.",
     "t810": "ValLuisa: land use & population, Czechia 2050.",
@@ -533,7 +569,7 @@ def get_table_row_col_html_template(result_paths:dict, log_fn:str=None, profile_
     log_part = "" if not os.path.isfile(absolute_log_fn) else '<a href="@@@LOG@@@" target="_blank" title="log">log</a>'
     profile_part = "" if not os.path.isfile(absolute_profile_fn) else '<a href="@@@PROFILE_FIGURE@@@" target="_blank" title="profile">profile</a>'
     geodms_part = '<a href="@@@GEODMS_CMD@@@" onclick="copy_href(event, this)" title="copy GeoDmsRun command">command</a>'
-    return f'<td class="cell @@@STATUSCLASS@@@">\
+    return f'<td class="cell @@@STATUSCLASS@@@@@@ATTN@@@">\
     <details class=@@@TESTCLASS@@@>\
     <summary><span class="pill @@@STATUSCLASS@@@" title="@@@STATUSTITLE@@@">@@@STATUSLABEL@@@</span><span class="code">@@@STATUSCODE@@@</span>@@@PERF_BADGE@@@@@@INDICATOR_FLAG@@@@@@REF_PILL@@@</summary>\
     <div class="meta">@@@STARTTIME@@@ &middot; @@@DURATION@@@</div>\
@@ -1310,6 +1346,15 @@ def test_sort_key(name:str):
         return (10**9, [], name)
     return (int(m.group(1)), [int(x) for x in m.group(2).split("_") if x], name)
 
+def get_test_group(name:str):
+    """Id of the model a test belongs to: the number of its test id, shared by the steps of one model
+    (t643_1 ... t643_4 -> "t643"). Works on the test name as well as on the row title. None when the
+    name starts with no test number or its number is not in _GROUPED_MODELS. The rows of one model are
+    adjacent (test_sort_key)."""
+    m = re.match(r"t(\d+)(?![A-Za-z\d])", name, re.IGNORECASE)
+    group = f"t{m.group(1)}" if m else None
+    return group if group in _GROUPED_MODELS else None
+
 def get_all_regression_tests_by_name(result_paths:dict, valid_result_folders:list):
     regression_tests = []
     for result_folder in valid_result_folders:
@@ -1615,14 +1660,148 @@ def get_table_header_row(summary_row:list) -> str:
         
     return f'<tr class="hdr">{table_header_row}</tr>'
 
+# The tests (steps) of one model share the number of their test id; a model in _GROUPED_MODELS with
+# more than one test gets a row of its own above its steps, with the sum of the steps per version.
+# The list holds the chains of RSopen and the network model; other tests with more than one row to a
+# number, like t810 with its indicator row, keep their rows as they are.
+_GROUPED_MODELS = ("t405", "t641", "t643")
+_GROUP_SEVERITY = {"ok": 0, "warn": 1, "timeout": 2, "fail": 3}   # css class of a verdict -> how bad; the worst step decides
+_GROUP_KEY_LINES = 4   # lines of the last step's measurement shown in the model row
+
+def _split_test_name(name:str) -> tuple:
+    """('t643.1', ['RSopen', 'BaseData', 'Run1']) from 'T643 1 RSopen BaseData Run1': the dotted
+    code of the test (as get_test_code, without its 'real' mark) and the words that describe it."""
+    m = re.match(r"(t\d+(?:[ _]\d+(?![A-Za-z]))*)\s*(.*)", name, re.IGNORECASE)
+    if not m:
+        return name, []
+    return re.sub(r"[ _]+", ".", m.group(1).strip()).lower(), m.group(2).split()
+
+def get_group_title(group:str, step_names:list) -> tuple:
+    """(title of a model row, number of descriptive words in it): the model id plus the words all
+    its steps start with ('t643 RSopen'; just the id when they share none)."""
+    common = []
+    for same in zip(*[_split_test_name(name)[1] for name in step_names]):
+        if len(set(same)) != 1:
+            break
+        common.append(same[0])
+    return " ".join([group] + common), len(common)
+
+def _step_label(name:str, n_common:int) -> str:
+    """'t643.3 Allocatie Y2040': a step by its code and the words that tell it from the other steps."""
+    code, words = _split_test_name(name)
+    return " ".join([code] + words[n_common:])
+
+def _key_numbers(parsed:dict, step_label:str) -> str:
+    """The head of the measurement of the last step, for the model row: the failing lines first,
+    then the top of the list, at most _GROUP_KEY_LINES; the step row below has all of them."""
+    lines = [k for k in parsed if k not in _INDICATOR_NON_LINES]
+    chosen = set(sorted(lines, key=lambda k: bool(parsed[k][1]))[:_GROUP_KEY_LINES])   # failing (False) sorts first
+    html = get_indicator_part_from_parsed_results({k: parsed[k] for k in lines if k in chosen})[0]
+    if not html:
+        return ""
+    more = f'<div class="gmore">+{len(lines) - len(chosen)} more in {step_label}</div>' if len(lines) > len(chosen) else ""
+    return f'<div class="gkey" title="measurement of {_esc_attr(step_label)}">{html}</div>{more}'
+
+def _group_cell(steps:list):
+    """The cell of a model in one version column, made of the cells of its steps: `steps` is
+    [(test name, cell)] of the steps that have a result in this column, in step order. Duration is
+    the sum, memory the highest of the steps. The cells themselves stay in "steps", for the
+    comparison with the baseline run over the steps both runs have. None when no step has a result."""
+    if not steps:
+        return None
+    cells = [cell for _, cell in steps]
+    return {"version": cells[0]["version"], "flavor": cells[0].get("flavor"), "steps": dict(steps),
+            "duration": sum(c["duration"] for c in cells),
+            "highest_commit": max(c["highest_commit"] for c in cells),
+            "highest_rss": max(c.get("highest_rss") or 0 for c in cells)}
+
+def get_table_group_row(result_paths:dict, group:str, step_rows:list, header_row:list=None) -> str:
+    """The row of a model above its steps (`step_rows`, the summary rows that share the id `group`).
+    Per version column: the total duration (sum of the steps), the highest memory, the worst verdict
+    with the step it comes from, and the head of the measurement of the last step. Duration and memory
+    are compared with the same baseline run as a test row (_perf_baselines), over the steps both runs
+    have, so a version that lacks a step does not read as faster. Clicking the name shows or hides
+    the steps (toggle_group); this row itself is always visible."""
+    step_names = [row[0] for row in step_rows]
+    title, n_common = get_group_title(group, step_names)
+    n_steps = len(step_rows)
+    desc = get_test_description(group)
+    tip = f"{desc} " if desc else ""
+    group_row = [title] + [_group_cell([(row[0], row[col]) for row in step_rows if row[col]]) for col in range(1, len(step_rows[0]))]
+    _test_keys = [group] + [get_test_code(name).split(" ")[0].replace(".", "_") for name in step_names]
+    _baseline, _label, _perf_role = _perf_baselines(group_row, _test_keys)
+    group_row_html = f'<td class="testname grp"><button onclick="toggle_group(\'{group}\')" title="{_esc_attr(tip)}({n_steps} steps; click to show or hide them)">{_esc_attr(title)}</button></td>\n'
+    for _col, cell in enumerate(group_row[1:], start=1):
+        if not cell:
+            group_row_html += get_empty_table_row_col_html(_empty_cell_note(title, header_row, _col))
+            continue
+        steps = list(cell["steps"].items())
+        # verdict = the worst step; of equally bad steps the first, since later steps mostly fail because an earlier one did
+        worst = None
+        for name, step_cell in steps:
+            label, css, code = get_status_meta(step_cell["status"])
+            if worst is None or _GROUP_SEVERITY.get(css, 0) > _GROUP_SEVERITY.get(worst[2], 0):
+                worst = (name, step_cell, css, label, code)
+        worst_name, worst_cell, css, label, code = worst
+        n_not_ok = sum(1 for _, step_cell in steps if get_status_meta(step_cell["status"])[1] != "ok")
+        if css == "ok":
+            basis, note = f"all {len(steps)} steps with a result are ok", ""
+        else:
+            step = _step_label(worst_name, n_common)
+            basis = f"{step}: {_verdict_basis(worst_cell)}"
+            note = f'<div class="gnote">at {_esc_attr(step)}{f" and {n_not_ok - 1} more" if n_not_ok > 1 else ""}</div>'
+        # duration and memory against the baseline run of this row, over the steps both runs have
+        _pref = _baseline(cell)
+        _pbl = _label(_pref)
+        _both = [name for name in cell["steps"] if _pref and name in _pref["steps"]]
+        _completed = all(_ran_to_completion(c["status"]) for c in cell["steps"].values())
+        _cur_dur = sum(cell["steps"][name]["duration"] for name in _both)
+        _base_dur = sum(_pref["steps"][name]["duration"] for name in _both)
+        _cur_mem = max((cell["steps"][name]["highest_commit"] for name in _both), default=0)
+        _base_mem = max((_pref["steps"][name]["highest_commit"] for name in _both), default=0)
+        _dcls = _duration_class(_cur_dur, _base_dur, _completed)
+        _mcls = _memory_class(_cur_mem, _base_mem, _completed)
+        _over = f", over the {len(_both)} steps both runs have" if _pref and not len(_both) == len(cell["steps"]) == len(_pref["steps"]) else ""
+        _vs = f" vs {_pbl}{_over}" if _pref else ""
+        _dtitle = f"total duration{_vs}"
+        _mtitle = f"highest peak committed memory (vms) of the steps{_vs}"
+        _dval = format_duration(cell["duration"])
+        _dspan = f'<span class="{_dcls}" title="{_dtitle}">{_dval}</span>' if _dcls else _dval
+        _mval = f"cmt {fmt_gb(cell['highest_commit'])} GB"
+        _mspan = f'<span title="highest peak physical memory (rss) of the steps">fys {fmt_gb(cell["highest_rss"])} GB</span> &middot; '
+        _mspan += f'<span class="{_mcls}" title="{_mtitle}">{_mval}</span>' if _mcls else f'<span title="{_mtitle}">{_mval}</span>'
+        _pbadge = ""
+        if _mcls:
+            _pbadge += f'<span class="perfbadge {_mcls}" title="{_mtitle}">mem {_signed_pct(_cur_mem, _base_mem)}</span>'
+        if _dcls:
+            _pbadge += f'<span class="perfbadge {_dcls}" title="{_dtitle}">dur {_signed_pct(_cur_dur, _base_dur)}</span>'
+        _role = _perf_role(cell)
+        _pills = f'<span class="pills"><span class="{"refpill perfref noted" if " — " in _role else "refpill perfref"}" title="{_esc_attr(_role)}">perf</span></span>' if _role else ""
+        _steps_txt = f"{len(steps)} steps" if len(steps) == n_steps else f'<span class="gpart" title="only {len(steps)} of the {n_steps} steps of this model have a result for this version">{len(steps)} of {n_steps} steps</span>'
+        last_name, last_cell = steps[-1]
+        group_row_html += (f'<td class="cell {css}"><div class="gsum"><span class="pill {css}" title="{_esc_attr(basis)}">{label}</span><span class="code">{code}</span>{_pbadge}{_pills}</div>'
+                           f'{note}<div class="meta">total {_dspan} &middot; {_steps_txt}</div><div class="metrics">peak {_mspan}</div>'
+                           f'{_key_numbers(last_cell["results"][1], _step_label(last_name, n_common))}</td>\n')
+    return f'<tr class="grp" data-grp="{group}">{group_row_html}</tr>\n'
+
 def get_table_rows(result_paths:dict, regression_test_summaries:list[list]) -> str:
     rows = ""    
     header_row = regression_test_summaries[0] if regression_test_summaries else None
+    # the rows of each model that has more than one test, for the model row above them
+    model_rows = {}
+    for summary_row in regression_test_summaries[1:]:
+        model_rows.setdefault(get_test_group(summary_row[0]), []).append(summary_row)
     for index, summary_row in enumerate(regression_test_summaries):
         if index == 0:
             rows += get_table_header_row(summary_row)
             continue
-        rows += get_table_regression_test_row(result_paths, summary_row, header_row)
+        group = get_test_group(summary_row[0])
+        if group and len(model_rows[group]) > 1:
+            if summary_row is model_rows[group][0]:
+                rows += get_table_group_row(result_paths, group, model_rows[group], header_row)
+        else:
+            group = None   # a model with a single test gets no model row, and its row stays as it is
+        rows += get_table_regression_test_row(result_paths, summary_row, header_row, group)
     return rows
 
 def render_regression_test_result_html(version_range:tuple, result_paths:dict, regression_test_summaries:dict) -> str:
@@ -1677,6 +1856,14 @@ def render_regression_test_result_html(version_range:tuple, result_paths:dict, r
               .colchip.off { background:#fbfbfa; color:#b0b0a8; text-decoration:line-through; border-style:dashed; }\
               .colpreset { border:0; background:transparent; color:#534ab7; font:inherit; font-size:11.5px; cursor:pointer; text-decoration:underline; margin-left:2px; }\
               .legend { color:#86867e; font-size:11.5px; margin:-6px 0 14px; } .legend .refpill { font-size:9px; padding:2px 6px; }\
+              /* model row above its steps: the steps are only hidden by the script (class collapsed), so without it every row shows */\
+              tr.grp td { border-top:1.5px solid #d7d7d0; }\
+              tr.grp td.testname button { font-weight:600; }\
+              tr.grp td.testname button::before { content:\"\\25BE\\00a0\"; color:#86867e; } tr.grp.collapsed td.testname button::before { content:\"\\25B8\\00a0\"; }\
+              tr.step td.testname { padding-left:26px; }\
+              tr.step.collapsed { display:none; }\
+              .gsum { display:flex; align-items:center; flex-wrap:wrap; gap:3px 8px; }\
+              .gnote, .gmore, .gpart { color:#6b6b64; font-size:11.5px; } .gnote { margin-top:4px; } .gpart { color:#7a5c00; cursor:help; }\
             </style>\
             <style id="colhide"></style>\
         </head>\
@@ -1714,15 +1901,46 @@ def render_regression_test_result_html(version_range:tuple, result_paths:dict, r
                    Zodra iemand zelf een chip aanklikt (ook "show all", dat slaat {} op)\
                    wint die keuze, en blijft hij staan over hergeneraties heen. */\
                 if (HIDDEN_COLS === null) { HIDDEN_COLS = @@@DEFAULT_HIDDEN@@@; }\
+                var COL_OFF = {}; var GRP_TOUCHED = {};\
                 function _apply_col_hide(persist) {\
                     var chips = document.getElementsByClassName("colchip"); var rules = "";\
+                    COL_OFF = {};\
                     for (var i = 0; i < chips.length; i++) {\
                         var tag = chips[i].getAttribute("data-col"); var idx = parseInt(chips[i].getAttribute("data-idx"), 10);\
                         var off = !!HIDDEN_COLS[tag]; chips[i].classList.toggle("off", off);\
-                        if (off) { rules += "table.report tr>*:nth-child(" + (idx + 2) + "){display:none}"; }\
+                        if (off) { rules += "table.report tr>*:nth-child(" + (idx + 2) + "){display:none}"; COL_OFF[idx + 1] = true; }\
                     }\
                     var sh = document.getElementById("colhide"); if (sh) { sh.textContent = rules; }\
                     if (persist) { try { localStorage.setItem("geodms_hidden_cols", JSON.stringify(HIDDEN_COLS)); } catch (e) {} }\
+                    _apply_groups();\
+                }\
+                /* A model row (tr.grp) sits above its step rows (tr.step); both carry data-grp. The steps are collapsed here and not in the markup, so a page without script shows every row. A model opens by itself when a step has a cell marked attn (not green, or off its baseline in time or memory) in a column that is shown; a click on the model name overrides that for the rest of the visit. */\
+                function _grp_set(g, collapsed) {\
+                    var rows = document.getElementsByTagName("tr");\
+                    for (var i = 0; i < rows.length; i++) {\
+                        if (rows[i].getAttribute("data-grp") !== g) { continue; }\
+                        rows[i].classList.toggle("collapsed", collapsed);\
+                        if (rows[i].classList.contains("grp")) { rows[i].getElementsByTagName("button")[0].setAttribute("aria-expanded", collapsed ? "false" : "true"); }\
+                    }\
+                }\
+                function toggle_group(g) {\
+                    var rows = document.getElementsByTagName("tr"); var collapsed = false;\
+                    for (var i = 0; i < rows.length; i++) {\
+                        if (rows[i].getAttribute("data-grp") === g && rows[i].classList.contains("grp")) { collapsed = rows[i].classList.contains("collapsed"); break; }\
+                    }\
+                    GRP_TOUCHED[g] = true; _grp_set(g, !collapsed);\
+                }\
+                function _apply_groups() {\
+                    var rows = document.getElementsByTagName("tr"); var attn = {}; var seen = {};\
+                    for (var i = 0; i < rows.length; i++) {\
+                        var g = rows[i].getAttribute("data-grp");\
+                        if (g === null) { continue; }\
+                        seen[g] = true;\
+                        if (!rows[i].classList.contains("step")) { continue; }\
+                        var cells = rows[i].getElementsByClassName("attn");\
+                        for (var j = 0; j < cells.length; j++) { if (!COL_OFF[cells[j].cellIndex]) { attn[g] = true; } }\
+                    }\
+                    for (var k in seen) { if (!GRP_TOUCHED[k]) { _grp_set(k, !attn[k]); } }\
                 }\
                 function toggle_col(t) { HIDDEN_COLS[t] = !HIDDEN_COLS[t]; _apply_col_hide(true); }\
                 function show_all_cols() { HIDDEN_COLS = {}; _apply_col_hide(true); }\
@@ -1730,7 +1948,7 @@ def render_regression_test_result_html(version_range:tuple, result_paths:dict, r
                 window.addEventListener("DOMContentLoaded", function () { _apply_col_hide(false); });\
             </script>\
             @@@TOGGLE_BAR@@@\
-            <div class="legend"><span class="refpill">ref</span> = run the result reference values were captured from &middot; <span class="refpill perfref">perf</span> = run that timing and memory are compared with &middot; <span class="flag">&#9650;</span> = result reference changes here &middot; mem/dur badge = vs the perf run, red worse, green better &middot; &Delta; line = changed since the previous version, not a failure &middot; hover for details</div>\
+            <div class="legend"><span class="refpill">ref</span> = run the result reference values were captured from &middot; <span class="refpill perfref">perf</span> = run that timing and memory are compared with &middot; <span class="flag">&#9650;</span> = result reference changes here &middot; mem/dur badge = vs the perf run, red worse, green better &middot; &Delta; line = changed since the previous version, not a failure &middot; model row = its steps together: total duration, highest memory, worst verdict; click its name to show or hide the steps, which open by themselves when one is red, orange or off its baseline &middot; hover for details</div>\
             <table class="report">\
                 @@@TABLE_CONTENT@@@\
             </Table>\
