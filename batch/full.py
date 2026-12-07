@@ -252,8 +252,8 @@ def get_regression_test_paths(local_machine_parameters:dict) -> dict:
 
 # Tests that a full run leaves out: they run only when a -tests filter names them, as in
 # '-tests t643' or '-tests t643_3', and not with '-tests t64'. t643 stays on request until it has
-# run green on the test machine with its source data in place.
-_ON_DEMAND_TESTS = ("t643",)
+# run green on the test machine with its source data in place; t406 until its source data is in place.
+_ON_DEMAND_TESTS = ("t643", "t406")
 
 def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression_test_paths:dict, result_paths:dict, version:str, MT1:str, MT2:str, MT3:str, SP:str="") -> list:
     exps = []
@@ -487,6 +487,66 @@ def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression
         # red, instead of hiding behind the green row of the allocation as with store_results=False.
         regression.add_exp(exps, name=f"{result_folder_name}__t643_4_RSopen_Uitkomsten", cmd=f"{geodms_paths["GeoDmsRunPath"]} /L{result_paths["results_log_folder"]}/t643_4_RSopen_Uitkomsten.txt /{MT1} /{MT2} /{MT3} {SP}{_rs643_cfg} /t643_RSopen/result_json", exp_fldr=f"{result_paths["results_folder"]}", env=env_vars, log_fn=f"{result_paths["results_log_folder"]}/t643_4_RSopen_Uitkomsten.txt")
         for _k, _v in _rs643_saved.items():
+            if _v is None:
+                regression_test_paths.pop(_k, None)
+            else:
+                regression_test_paths[_k] = _v
+
+    # t406: the network model for the Wijk areas of one province: the source caches, the legs, the chains, the car caches, six components,
+    # seven merges with their counts and the measurement. Projects/NetworkModel_RegressieTest_v2/README.md lists what the test changes and what the steps cost.
+    # Every step is its own GeoDmsRun, as the production steps of the model are: a step reads files the previous step wrote, and GeoDMS
+    # binds a file it reads when it loads the config. The province and the number of departure moments are settings of the config
+    # (Test_Province, Test_NrMoments), taken from the environment of the harness, GEODMS_Overridable_Test_Province and
+    # GEODMS_Overridable_Test_NrMoments (default Utrecht and 4). The source data has folders of its own, which GEODMS_Overridable_NetworkModel_Dir
+    # and GEODMS_Overridable_NetworkModel_PrivDir in the environment of the harness replace; t405 keeps its data. A full run leaves t406 out:
+    # it runs only with -tests t406 (_ON_DEMAND_TESTS).
+    _NETWORKMODEL_MIN_VERSION = (20, 28, 0)
+    if not _vm or tuple(int(g) for g in _vm.groups()) >= _NETWORKMODEL_MIN_VERSION:
+        _nm_keys = ("GEODMS_Overridable_NetworkModel_Dir", "GEODMS_Overridable_NetworkModel_PrivDir", "GEODMS_DIRECTORIES_LOCALDATAPROJDIR",
+                    "GEODMS_Overridable_Test_Province", "GEODMS_Overridable_Test_NrMoments", "GEODMS_Overridable_RunComponent", "GEODMS_Overridable_Variant")
+        _nm_saved = {k: regression_test_paths.get(k) for k in _nm_keys}
+        _nm_alt = local_machine_parameters["RegressionTestsAltSourceDataDir"]
+        _nm_projdir = f"{local_machine_parameters["LocalDataDirRegression"]}/NetworkModel_RegressieTest_v2"
+        _nm_cfg = f"{regression_test_paths["projectsDir"]}/NetworkModel_RegressieTest_v2/cfg/main.dms"
+        regression_test_paths["GEODMS_Overridable_NetworkModel_Dir"]     = os.environ.get("GEODMS_Overridable_NetworkModel_Dir", f"{_nm_alt}/NetworkModel_v2")
+        regression_test_paths["GEODMS_Overridable_NetworkModel_PrivDir"] = os.environ.get("GEODMS_Overridable_NetworkModel_PrivDir", f"{_nm_alt}/NetworkModel_v2_Priv")
+        regression_test_paths["GEODMS_Overridable_Test_Province"]         = os.environ.get("GEODMS_Overridable_Test_Province", "Utrecht")
+        regression_test_paths["GEODMS_Overridable_Test_NrMoments"]        = os.environ.get("GEODMS_Overridable_Test_NrMoments", "4")
+        regression_test_paths["GEODMS_DIRECTORIES_LOCALDATAPROJDIR"]      = _nm_projdir
+
+        def _nm_step(name, items, component="W_PT_W", variant=None, clean=(), bare=False):
+            # The component and the merge variant of a step are environment variables of its GeoDmsRun (ConfigSettings/Overridable of the config).
+            regression_test_paths["GEODMS_Overridable_RunComponent"] = component
+            if variant:
+                regression_test_paths["GEODMS_Overridable_Variant"] = variant
+            else:
+                regression_test_paths.pop("GEODMS_Overridable_Variant", None)
+            env_vars = regression.get_full_regression_test_environment_string(local_machine_parameters, geodms_paths, regression_test_paths, result_paths)
+            requests = " ".join(items if bare else [f"@statistics {item}" for item in items])
+            regression.add_exp(exps, name=f"{result_folder_name}__{name}", cmd=f"{geodms_paths["GeoDmsRunPath"]} /L{result_paths["results_log_folder"]}/{name}.txt /{MT1} /{MT2} /{MT3} {SP}{_nm_cfg} {requests}", exp_fldr=f"{result_paths["results_folder"]}", env=env_vars, log_fn=f"{result_paths["results_log_folder"]}/{name}.txt", pre_clean=list(clean))
+
+        # The first step clears the whole project folder, so every round starts from the source data; the output of the first component clears the
+        # output folder, so that a component with a changed signature finds no folder of an earlier round.
+        _nm_step("t406_1_1_NetworkModel_Sources_OSM",  ["/MakeUnlinkedData/Step1_Sources/OSM_Network"], clean=[_nm_projdir])
+        _nm_step("t406_1_2_NetworkModel_Sources_GTFS", ["/MakeUnlinkedData/Step1_Sources/GTFS_Feed"])
+        _nm_step("t406_2_NetworkModel_Legs",           ["/MakeUnlinkedData/Step2_PrePostTransport/Generate_All"])
+        _nm_step("t406_3_NetworkModel_Chains",         ["/MakeUnlinkedData/Step3_PT_Chains/Generate_ToDo"])
+        _nm_step("t406_4_NetworkModel_CarCaches",      ["/MakeUnlinkedData/Step4_DirectCar/Generate_All"], component="Car")
+        for _i, _comp in enumerate(("WW", "CC", "Car", "W_PT_W", "Crm_PT_W", "Crm_PT_ovfC"), 1):
+            _nm_step(f"t406_5_{_i}_NetworkModel_Output_{_comp}", ["/t406_NetworkModel/Write_OutputDir", "/NetworkSetup/GenerateOutput/Generate_Output"], component=_comp, clean=[f"{_nm_projdir}/Output"] if _i == 1 else [])
+        _nm_variants = ("WW__W_PT_W", "WW__CC__W_PT_W__Crm_PT_W", "Auto", "WW__W_PT_W__Car", "WW__CC__W_PT_W__Crm_PT_W__Car",
+                        "WW__CC__W_PT_W__Crm_PT_ovfC", "WW__CC__W_PT_W__Crm_PT_ovfC__Car")
+        for _i, _variant in enumerate(_nm_variants, 1):
+            _nm_step(f"t406_6_{_i}_NetworkModel_Merge_{_variant}", ["/t406_NetworkModel/Write_OutputDir", "/NetworkSetup/GenerateOutput/Generate_Output"], component="Merged", variant=_variant)
+        # A merge writes the counts of its origin blocks; the counts over all blocks, od_tellingen.csv and unieke_od_tellingen.csv, come from a
+        # GeoDmsRun after it, as in batch/WriteOutputBlocks.ps1 of the model (a component makes them in its own output step). The step reads
+        # the files that the merge wrote, which GeoDMS binds when it loads the config, so it cannot be in the same GeoDmsRun.
+        for _i, _variant in enumerate(_nm_variants, 1):
+            _nm_step(f"t406_7_{_i}_NetworkModel_MergeCounts_{_variant}", ["/NetworkSetup/GenerateOutput/OD_Counts_FromFiles/Generate"], component="Merged", variant=_variant)
+        # The measurement reads the counts files that the output steps wrote and has a row of its own (the storagename in the config is
+        # t406_8_NetworkModel_Results.result.json), so that a measurement that fails shows red.
+        _nm_step("t406_8_NetworkModel_Results",        ["/t406_NetworkModel/result_json"], bare=True)
+        for _k, _v in _nm_saved.items():
             if _v is None:
                 regression_test_paths.pop(_k, None)
             else:

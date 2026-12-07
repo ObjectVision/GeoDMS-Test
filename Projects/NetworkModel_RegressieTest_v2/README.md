@@ -1,0 +1,76 @@
+# Network model regression test (t406)
+
+The configuration of a network model for accessibility, with the settings of a regression test. The model calculates, for every pair of an origin and a destination area and for every departure moment, the options by walking, cycling, car and public transport (chains of a leg to a stop, a ride on the timetable, and a leg from a stop), and merges the options of several components. The test runs the whole production flow for the Wijk areas of one province, so that the run takes less than an hour and a build of GeoDMS can be compared with a previous build step by step.
+
+The test is on request: it runs only with `-tests t406` (see `_ON_DEMAND_TESTS` in `batch/full.py`) and needs source data that is not in this repository (see Source data).
+
+## What differs from the model
+
+This project is a copy of the `cfg` and `data` folders of the model, with these changes:
+
+| File | Change |
+| --- | --- |
+| `cfg/main/ConfigSettings.dms` | Neutral default folders, and the settings `Test_Province` (default Utrecht) and `Test_NrMoments` (default 4), which the environment variables `GEODMS_Overridable_Test_Province` and `GEODMS_Overridable_Test_NrMoments` replace. |
+| `cfg/main/ModelParameters.dms` | Analysis moment Y2026, origin set and destination set `Wijk_enkele_Prov` with the province of `Test_Province`, the number of departure moments `NrDepartureMoments` (the first 1 to 4 of the minutes 0, 15, 30 and 45), and `PT_Chains_OriginStopsOnly` TRUE. |
+| `cfg/main/SourceData/RegioIndelingen.dms` | The units `Wijk/Enkele_Prov` and `Wijk/Enkele_Prov_dest`: the Wijk areas of one province, as the Buurt areas have them. |
+| `cfg/main/ModelParameters/Impl.dms` | The tag of the file names for a selection of one province, for the Wijk areas too. |
+| `cfg/main/ExportSettings.dms` | The calls of git are removed. |
+| `cfg/main.dms` and `cfg/main/RegressionTest.dms` | The container `t406_NetworkModel`: the pointer to the output folder of a step, and the measurement of the test. |
+| `cfg/main.dms`, `cfg/main/NetworkSetup.dms`, `cfg/main/NetworkSetup/PublicTransport_Prep.dms`, `cfg/main/SourceData/GTFS/LoadFeeds.dms` and `cfg/main/SourceData/OSM.dms` | The status files that the model writes for its scripts in `batch/log` (the checks, the output folder and its blocks, the car caches, the chain blocks still to do and the caches of GTFS and OSM) go to `batch_log` in the project folder in LocalData, because the copy has no `batch` folder. |
+| All files | Descr, comments and the texts of the fare tables leave out the references to the issues and pages of the repository of the model and the names of organisations; the `URL` property of the fare table that pointed there is removed. |
+
+The scripts of `batch`, the documentation and the license file of the model are not part of this copy. Texts in the configuration that refer to those scripts have been left as they were.
+
+`PT_Chains_OriginStopsOnly` limits the step that builds the public transport chains to the stops where a walking or cycling leg of the origins ends, in blocks of `MaxStopBlockSize` stops, instead of all stops of the timetable. It leaves a run for all origins of the country unchanged, because it is FALSE there.
+
+## The steps
+
+Every row is a GeoDmsRun on `cfg/main.dms` in its own process, with the settings of the test in its environment, as the production flow runs them. The first row clears the project folder in LocalData and the first output row clears the output folder, so that every run starts from the source data.
+
+| Row | Items requested | What it does |
+| --- | --- | --- |
+| `t406_1_1` | `/MakeUnlinkedData/Step1_Sources/OSM_Network` | The street network of the OpenStreetMap extract, as a cache. |
+| `t406_1_2` | `/MakeUnlinkedData/Step1_Sources/GTFS_Feed` | The timetable of the feed for the analysis day, as a cache. |
+| `t406_2` | `/MakeUnlinkedData/Step2_PrePostTransport/Generate_All` | The walking and cycling legs to and from the stops, for the origins and destinations. |
+| `t406_3` | `/MakeUnlinkedData/Step3_PT_Chains/Generate_ToDo` | The chains by public transport, per block of stops, for the stop blocks that the origins reach. |
+| `t406_4` | `/MakeUnlinkedData/Step4_DirectCar/Generate_All` | The car trips, with the time-dependent travel times of the licensed speed profiles. |
+| `t406_5_1` to `t406_5_6` | `/NetworkSetup/GenerateOutput/Generate_Output` | The output of the components WW, CC, Car, W_PT_W, Crm_PT_W and Crm_PT_ovfC. |
+| `t406_6_1` to `t406_6_7` | `/NetworkSetup/GenerateOutput/Generate_Output` | The seven merges of `ModelParameters/MergeVariants`, which write the counts per origin block. |
+| `t406_7_1` to `t406_7_7` | `/NetworkSetup/GenerateOutput/OD_Counts_FromFiles/Generate` | The counts over all origin blocks of every merge, read from the files that the merge wrote. |
+| `t406_8` | `/t406_NetworkModel/result_json` | The measurement: the counts of every output, and the size of the run. |
+
+An output step requests `/t406_NetworkModel/Write_OutputDir` first, which writes the output folder of the step (its name holds a hash of the settings) to `batch_log/output_dir_<name>.txt` in the project folder. A component writes its counts, `od_tellingen.csv` and `unieke_od_tellingen.csv`, in the same step. A merge writes only the counts per origin block, so the counts over all blocks come from a step of their own, as the production flow has them, in a GeoDmsRun after the merge: GeoDMS binds the files that a config reads when it loads the config. The measurement reads the two files from the output folder of every step.
+
+## The measurement
+
+`t406_8` writes `t406_8_NetworkModel_Results.result.json` (schema 2, kind `reference_comparison`) with these metrics: the number of origins, destinations, origin blocks, stops in the timetable, stops that the origins reach and stop blocks, and for each of the thirteen outputs the number of rows, of unique OD pairs and of unique OD pairs with a public transport chain, over all departure moments. The last metric of the size is the number of outputs without any OD pair, which is 0 when every component and every merge has counts. The reference values are pending until `capture_references.py` records them from a run that has been checked.
+
+## What the steps cost
+
+Measured once with GeoDMS 20.31.0.m on a machine with 32 logical processors and 128 GB of memory, which also ran another job during part of the time, for the province of Utrecht with 4 departure moments: 222 Wijk areas as origins and as destinations in 7 origin blocks, 50,491 stops in the timetable, of which 3,774 are reached by the origins, in 37 stop blocks. The time is the duration of the GeoDmsRun including the load of the configuration, the memory is the highest commit of the process and its child processes, both as the profiler of the harness samples them once per second.
+
+| Row | Time (s) | Peak commit (GB) |
+| --- | ---: | ---: |
+| `t406_1_1` | 82 | 24.1 |
+| `t406_1_2` | 297 | 5.5 |
+| `t406_2` | 199 | 12.2 |
+| `t406_3` | 292 | 7.4 |
+| `t406_4` | 1,574 | 6.1 |
+| `t406_5_1` | 57 | 13.0 |
+| `t406_5_2` | 36 | 4.7 |
+| `t406_5_3` | 11 | 4.2 |
+| `t406_5_4` | 19 | 4.3 |
+| `t406_5_5` | 17 | 4.4 |
+| `t406_5_6` | 16 | 4.4 |
+| `t406_6_1` to `t406_6_7` | 142 together (16 to 27 each) | 4.1 |
+| `t406_7_1` to `t406_7_7` | 28 together (4 each) | 2.0 |
+| `t406_8` | 8 | 2.0 |
+| All rows | 2,778 (46.3 minutes) | 24.1 |
+
+The car caches (`t406_4`) take 57 percent of the time, and they grow with the number of departure moments. With `Test_NrMoments` 3 instead of 4 the total is expected to be about 40 minutes (derived from the time of the car step per moment, not measured). The street network (`t406_1_1`) needs the most memory. The time limits of the rows in `TEST_TIMEOUTS` (`batch/generic/profiler.py`) are five times the measured times.
+
+## Source data
+
+The folders are not in this repository. The test reads them from `NetworkModel_v2` and `NetworkModel_v2_Priv` under `RegressionTestsAltSourceDataDir` of the machine, or from the folders that the environment variables `GEODMS_Overridable_NetworkModel_Dir` and `GEODMS_Overridable_NetworkModel_PrivDir` name. The first holds the timetable feed, the street network, the area boundaries and the other open sources. The second holds the licensed car speed profiles and must not be published. The folder `data/` of this project holds the small tables that the model reads from its own folder: the fare tables, a list of repairs of the bike share locations, and the classification of branches.
+
+The model needs GeoDMS 20.28 or newer. An older build runs out of memory in `pareto_optimal_eps`, so the row is reported as not run.

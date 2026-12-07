@@ -1,0 +1,198 @@
+container TripSurchargeReport
+: using = "units;Classifications;SourceData"
+, Descr = "Report on the NS tariff units without the HSL edges, the trip surcharge (HSL Schiphol-Rotterdam, domestic ICE), NS International in the L-net, and boarding and alighting according to the GTFS (pickup_type/drop_off_type): Report is the cheap part (tariff network, routes, trips and stop_times) and Net/Report the expensive part (it pulls OD_L and OD_R), both writing to %LocalDataProjDir%/Output/trip_surcharge_*."
+{
+	parameter<string>      FileStem                        := '%LocalDataProjDir%/Output/trip_surcharge_'+ModelParameters/Impl/GTFS_file_date+'_'+ModelParameters/Impl/Analysis_date;
+
+	// A sample of tariff units checked against NS. The pairs from asdz-hvsp pass a former shared tariff point of NS and hold for the tariff
+	// network of 2016 only. The pairs from asd-gvc are Amsterdam C to Den Haag C and to Rotterdam C via Schiphol and via Haarlem:
+	// both routes are equally long in tariff units, because Schiphol is as far from Amsterdam C, Leiden C, Den Haag C and Rotterdam C as
+	// Haarlem, although the route via Haarlem is about 3 km longer (47 against 44 km to Leiden). The pairs from gv-gvc lie around the former
+	// shared tariff point of Den Haag HS, Den Haag C and Laan v NOI, where the network of 2013 counted HS as far as C.
+	// The pairs from dron-lls each run over one of the eight edges that NS prices 1 tariff unit lower than its tariff unit map;
+	// hks-hn and zvb-rsd stand for an edge that costs only the minimum fare on its own, and ehv-std runs over rm-wt.
+	container TE
+	{
+		unit<uint32>      NS_Stations    := /SourceData/Infrastructure/OVprijzen/NS/NS_stations;
+		unit<uint32>      c_NS_start_end := /SourceData/Infrastructure/OVprijzen/NS/NS_TariffUnits_matrix/c_NS_start_end;
+		unit<uint32>      Matrix         := /SourceData/Infrastructure/OVprijzen/NS/NS_TariffUnits_matrix/ODMatrix;
+
+		unit<uint32> Sample : nrofrows = 69, Descr = "Station pairs with the number of tariff units that NS charges (TE_NS), to check the tariff network of the model against.", Source = "NS tariff units from rijdendetreinen.nl (the first six pairs, 2026-10-01), 9292 (the pairs from asdz-hvsp, 2026-10-04), rijdendetreinen.nl, 9292 and ns.nl (the pairs from asd-gvc, 2026-10-23), rijdendetreinen.nl (the pairs from gv-gvc, 2026-10-23) and rijdendetreinen.nl and 9292 (the pairs of regional trains from zl-kpn, 2026-11-10, and from rm-vl, 2026-11-12) and 9292 (the pairs from asn-hrn, 2026-11-13; asn-hrn also on ns.nl) and 9292 (the pairs from dron-lls, 2026-11-18; gs-arn for a journey on 2026-11-24)"
+		{
+			attribute<string>         org      : ['shl', 'asd', 'asdz', 'rtd', 'bd',  'hvs', 'asdz', 'asdz', 'hvsm', 'hvsp', 'hvsp', 'hvsp', 'ut',  'ut', 'ut',  'ut',  'ut',  'hvsp', 'asd', 'asd', 'asd', 'asd',  'hlm', 'shl', 'hlm', 'asd', 'gv',  'laa', 'laa', 'ledn', 'ledn', 'rtd', 'rtd', 'dt',  'dt',  'zl',  'zl', 'odz', 'ah', 'amf', 'amf', 'rm', 'mt',  'ddr', 'ddr', 'apn', 'asn', 'zl', 'hm', 'dn', 'hm', 'hrt', 'dn', 'hm', 'ehv', 'amr', 'amr', 'sgn', 'sgn', 'ana', 'dron', 'gdm', 'swk', 'hks', 'mrn', 'wt', 'zvb', 'gs', 'ehv'];
+			attribute<string>         dest     : ['rtd', 'rtd', 'rtd',  'bd',  'shl', 'rtd', 'hvsp', 'hvsm', 'uto',  'uto',  'ut',   'amf',  'rai', 'gv', 'ehs', 'tbu', 'rtb', 'utm',  'gvc', 'hlm', 'shl', 'ledn', 'gvc', 'gvc', 'rtd', 'gv',  'gvc', 'gv',  'gvc', 'gv',   'gvc',  'gv',  'gvc', 'gv',  'gvc', 'kpn', 'es', 'go',  'zv', 'bnc', 'ed',  'vl', 'hrl', 'gr',  'gdm', 'gd', 'hrn', 'gn', 'dn', 'vl', 'hrt', 'vl', 'hrt', 'vl', 'vl', 'sgn', 'hdr', 'hdr', 'ana', 'hdrz', 'lls', 'tpsw', 'wv', 'hn', 'vndw', 'rm', 'rsd', 'arn', 'std'];
+			attribute<uint32>         TE_NS    : [67,    86,    78,     50,    117,   74,    29,     27,     16,     14,     17,     17,     34,    61,   79,    71,    57,    25,     63,    19,    19,    48,     44,    44,    67,    64,    1,     2,     1,     16,     15,     22,    23,    8,     9,     15,    67,   26,    14,   19,    34,    23,   26,    23,    49,    18, 21, 105, 9, 29, 26, 12, 17, 38, 51, 21, 41, 20, 9, 10, 24, 9, 12, 9, 13, 23, 14, 14, 76];
+			attribute<bool>           AllYears : [true,  true,  true,   true,  true,  true,  false,  false,  false,  false,  false,  false,  false, false, false, false, false, false,  true,  true,  true,  true,   true,  true,  true,  false, false, false, false, false,  false,  false, false, false, false, true,  true, true,  true, true,  true,  false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false], Descr = "A pair without a former shared tariff point on the route: TE_NS holds for both tariff networks.";
+			attribute<bool>           Checked  := AllYears || ModelParameters/Impl/NS_TariffNetwork_year == '2016';
+			attribute<NS_Stations>    org_rel  := rlookup(org,  NS_Stations/code);
+			attribute<NS_Stations>    dest_rel := rlookup(dest, NS_Stations/code);
+			attribute<c_NS_start_end> c_rel    := combine_data(c_NS_start_end, org_rel, dest_rel);
+			attribute<uint32>         TE_model := rjoin(c_rel, Matrix/c_NS_start_end_rel, Matrix/impedance);
+			attribute<Euro>           Price    := rjoin(c_rel, Matrix/c_NS_start_end_rel, Matrix/Price);
+			attribute<bool>           OK       := not(Checked) || MakeDefined(TE_model == TE_NS, false);
+		}
+		parameter<string> Report         := (all(Sample/OK) ? 'PASS' : 'FAIL') + ' tariff units ' + ModelParameters/Impl/NS_prices_year + ' (tariff network ' + ModelParameters/Impl/NS_TariffNetwork_year + '): '
+		                                    + asList(Sample/org + '-' + Sample/dest + ' ' + MakeDefined(string(Sample/TE_model), '?') + ' TE (NS ' + string(Sample/TE_NS) + (Sample/Checked ? '' : ', not checked') + ') EUR ' + MakeDefined(string(Sample/Price), '?'), '; ');
+	}
+
+	// Per trip: can you board within the Netherlands and alight again further on? That is the case when the first Dutch stop with boarding
+	// comes before the last Dutch stop with alighting (RawStopTimes/PickupAllowed and DropOffAllowed). If not, the trip does not run domestically.
+	unit<uint32>           RawStops                        := SourceData/Infrastructure/GTFS/LoadFeeds/RawStops;
+	unit<uint32>           RawTrips                        := SourceData/Infrastructure/GTFS/LoadFeeds/RawTrips;
+	unit<uint32>           RawStopTimes                    := SourceData/Infrastructure/GTFS/LoadFeeds/RawStopTimes;
+	unit<uint32>           Routes                          := SourceData/Infrastructure/GTFS/RelevantSelection/Routes;
+	unit<uint32>           Trips                           := SourceData/Infrastructure/GTFS/RelevantSelection/Trips;
+	unit<uint8>            Trains                          := SourceData/Infrastructure/OVprijzen/NS/TripSurchargeTrains;
+
+	attribute<bool>        Stop_InNL            (RawStops) := IsDefined(point_in_polygon(RawStops/geometry, /SourceData/RegioIndelingen/NL/geometry));
+	attribute<bool>        ST_InNL          (RawStopTimes) := Stop_InNL[RawStopTimes/RawStop_rel];
+	attribute<bool>        ST_Board         (RawStopTimes) := RawStopTimes/PickupAllowed  && ST_InNL;
+	attribute<bool>        ST_Alight        (RawStopTimes) := RawStopTimes/DropOffAllowed && ST_InNL;
+	attribute<bool>        HasBoard             (RawTrips) := any(ST_Board,  RawStopTimes/RawTrip_rel);
+	attribute<bool>        HasAlight            (RawTrips) := any(ST_Alight, RawStopTimes/RawTrip_rel);
+	attribute<uint32>      FirstBoardSeq        (RawTrips) := min(ST_Board  ? RawStopTimes/Stop_Sequence : null_u, RawStopTimes/RawTrip_rel), Descr = "Only meaningful when HasBoard: without a boarding stop min() gives a large value, not null.";
+	attribute<uint32>      LastAlightSeq        (RawTrips) := max(ST_Alight ? RawStopTimes/Stop_Sequence : null_u, RawStopTimes/RawTrip_rel), Descr = "Only meaningful when HasAlight.";
+	attribute<bool>        IsDomestic           (RawTrips) := HasBoard && HasAlight && FirstBoardSeq < LastAlightSeq, Descr = "Can the trip be used domestically: is there a Dutch stop with boarding before a Dutch stop with alighting?";
+
+	attribute<uint32>      NrTrips_today          (Routes) := sum_uint32(Trips/sel_today, Trips/Route_rel);
+	attribute<uint32>      NrTrips_today_domestic (Routes) := sum_uint32(Trips/sel_today && IsDomestic, Trips/Route_rel);
+
+	// Trains outside NS that are of interest domestically: everything of the L-net with a surcharge product, all NS International, and the
+	// agencies that may not carry domestic passengers (European Sleeper, GoVolta).
+	unit<uint32> TrainRoutes := select_with_org_rel(not(Routes/IsPseudoRoute) && NrTrips_today > 0
+	                            && (IsDefined(Routes/TripSurcharge_rel) || Agencies/IsNSInternational[Routes/agency_rel] || Agencies/name[Routes/agency_rel] == 'eu_sleeper' || Agencies/name[Routes/agency_rel] == 'european_sleeper' || Agencies/name[Routes/agency_rel] == 'govolta'))
+	, StorageName = "=FileStem+'_routes.csv'", StorageType = "gdalwrite.vect"
+	{
+		attribute<string> route_id             := Routes/route_id[org_rel];
+		attribute<string> agency               := Routes/agency_name[org_rel];
+		attribute<string> route_short_name     := Routes/route_short_name[org_rel];
+		attribute<string> route_long_name      := Routes/route_long_name[org_rel];
+		attribute<bool>   in_Lnet              := Agencies/IsLnet[Routes/agency_rel[org_rel]] && not(Routes/IsWithoutNSTicket[org_rel]);
+		attribute<bool>   in_Rnet              := Agencies/IsRO[Routes/agency_rel[org_rel]];
+		attribute<string> trip_surcharge       := MakeDefined(Trains/name[Routes/TripSurcharge_rel[org_rel]], '');
+		attribute<uint32> nr_trips_today       := NrTrips_today[org_rel];
+		attribute<uint32> nr_trips_domestic    := NrTrips_today_domestic[org_rel];
+	}
+
+	// Today's trips on the TrainRoutes, with the first Dutch stop with boarding and the last with alighting.
+	attribute<TrainRoutes> TrainRoute_rel       (RawTrips) := invert(TrainRoutes/org_rel)[Trips/Route_rel];
+	unit<uint32> TrainTrips := select_with_org_rel(IsDefined(TrainRoute_rel) && Trips/sel_today)
+	, StorageName = "=FileStem+'_trips.csv'", StorageType = "gdalwrite.vect"
+	{
+		attribute<string> route                  := TrainRoutes/route_short_name[TrainRoute_rel[org_rel]] + ' ' + TrainRoutes/route_long_name[TrainRoute_rel[org_rel]];
+		attribute<string> trip_id                := RawTrips/trip_id[org_rel];
+		attribute<string> first_stop             := RawStops/stop_name[RawStopTimes/RawStop_rel[min_index(RawStopTimes/Stop_Sequence, RawStopTimes/RawTrip_rel)[org_rel]]];
+		attribute<string> last_stop              := RawStops/stop_name[RawStopTimes/RawStop_rel[max_index(RawStopTimes/Stop_Sequence, RawStopTimes/RawTrip_rel)[org_rel]]];
+		attribute<string> departure              := MakeDefined(Time/Label[RawTrips/StartTime[org_rel]], '');
+		attribute<string> first_NL_boarding_seq  := HasBoard[org_rel]  ? string(FirstBoardSeq[org_rel]) : '';
+		attribute<string> last_NL_alighting_seq  := HasAlight[org_rel] ? string(LastAlightSeq[org_rel]) : '';
+		attribute<bool>   domestic               := IsDomestic[org_rel];
+	}
+
+	parameter<string>      Settings                        := 'NS International in L-net=' + string(ModelParameters/Advanced/IsNSInternationalInLnet) + ', trip surcharge=' + string(ModelParameters/Advanced/IncludeTripSurcharge)
+	                                                          + ', surcharge ' + ModelParameters/Impl/NS_prices_year + '=EUR ' + string(/SourceData/Infrastructure/OVprijzen/NS/TripSurcharge/Surcharge_ICE_ICD)
+	                                                          + ', extra time: ' + asList(Trains/name + '=' + string(Trains/ExtraTime) + 'min', ', ');
+	parameter<string>      Report                          :=
+		'feed ' + ModelParameters/Impl/GTFS_file_date + ', day ' + ModelParameters/Impl/Analysis_date + ' | ' + Settings
+		+ ' | ' + TE/Report
+		+ ' | L-net agencies: ' + asList(Agencies/IsLnet ? Agencies/label : '', ' ')
+		+ ' | train routes (trips today, of which usable domestically): ' + asList(TrainRoutes/agency + ' ' + TrainRoutes/route_short_name + ' ' + TrainRoutes/route_long_name + ' [' + TrainRoutes/trip_surcharge + '] ' + string(TrainRoutes/nr_trips_today) + '/' + string(TrainRoutes/nr_trips_domestic), '; ')
+	, StorageName = "=FileStem+'_report.txt'", StorageType = "str"
+	, ExplicitSuppliers = "TrainRoutes;TrainTrips";
+
+	// The chain joiner on the first stop block (cheap): does the surcharge count in the price of chains with NS, also when the through NS fare
+	// Price_L is recalculated? Price there is Price_O + Price_I + Price_L (+ Price_F after NS links) + Price_S (ChainJoiner_T).
+	container Chain
+	{
+		parameter<string> Block  := first(/NetworkSetup/PublicTransport_Prep/impl/BlockDomain/name);
+		unit<uint32>      RL     := ='/NetworkSetup/PublicTransport_Prep/ChainGeneration_PerBlock/'+Block+'/Chain_Generation/RL/Result';
+		unit<uint32>      LR     := ='/NetworkSetup/PublicTransport_Prep/ChainGeneration_PerBlock/'+Block+'/Chain_Generation/LR/Result';
+		unit<uint32>      LL     := ='/NetworkSetup/PublicTransport_Prep/ChainGeneration_PerBlock/'+Block+'/Chain_Generation/LL/Result';
+		parameter<bool>   RL_OK  := all(RL/Price == RL/Price_O + RL/Price_I + RL/Price_L + RL/Price_S);
+		parameter<bool>   LR_OK  := all(LR/Price == LR/Price_O + LR/Price_I + LR/Price_L + LR/Price_F + LR/Price_S);
+		parameter<bool>   LL_OK  := all(LL/Price == LL/Price_L + LL/Price_F + LL/Price_S);
+		parameter<string> Report := (RL_OK && LR_OK && LL_OK ? 'PASS' : 'FAIL') + ' chain price = parts + surcharge in ' + Block
+		                            + ': RL ' + string(#RL) + ' chains, ' + string(sum(uint32(RL/Price_S > 0[Ct]))) + ' with a surcharge'
+		                            + '; LR ' + string(#LR) + ', ' + string(sum(uint32(LR/Price_S > 0[Ct])))
+		                            + '; LL ' + string(#LL) + ', ' + string(sum(uint32(LL/Price_S > 0[Ct])))
+		, StorageName = "=FileStem+'_chain_report.txt'", StorageType = "str";
+	}
+
+	// The more expensive part: the rides of OD_L and OD_R (it pulls the public transport network, Set_L/Set_R and OD_L/OD_R).
+	container Net
+	{
+		unit<uint32>      OD_L                                 := /NetworkSetup/PublicTransport_Prep/impl/OD_L;
+		unit<uint32>      OD_R                                 := /NetworkSetup/PublicTransport_Prep/impl/OD_R;
+		unit<uint32>      L_Result                             := OD_L/Result;
+		unit<uint32>      R_Result                             := OD_R/Result;
+		unit<uint32>      NS_Stations                          := /SourceData/Infrastructure/OVprijzen/NS/NS_stations;
+
+		parameter<uint32> L_Rides                               := #OD_L;
+		parameter<uint32> L_Result_Rides                        := #L_Result;
+		// Rides that drop out only through the boarding and alighting rule (pickup_type/drop_off_type 1): the other filters of Result let them through.
+		parameter<uint32> L_NoBoardAlight                      := sum(uint32(not(OD_L/IsBoardAlightAllowed) && not(OD_L/impl/IsStartEndWithinSameStopCluster) && OD_L/IsDomesticRide));
+		attribute<uint32> L_NoBoardAlight_PerAgency (Agencies) := sum_uint32(not(OD_L/IsBoardAlightAllowed) && not(OD_L/impl/IsStartEndWithinSameStopCluster) && OD_L/IsDomesticRide, OD_L/Agency_rel);
+		parameter<uint32> L_Foreign                            := sum(uint32(not(OD_L/IsDomesticRide) && not(OD_L/impl/IsStartEndWithinSameStopCluster)));
+		parameter<uint32> L_NSInt_Result                       := sum(uint32(Agencies/IsNSInternational[L_Result/Agency_rel]));
+		attribute<uint32> L_Surcharge_PerProduct      (Trains) := sum_uint32(L_Result/Price_S > 0[Ct], L_Result/TripSurcharge_rel);
+		attribute<uint32> L_Product_PerProduct        (Trains) := pcount(L_Result/TripSurcharge_rel);
+		parameter<uint32> R_Rides                               := #OD_R;
+		parameter<uint32> R_Result_Rides                        := #R_Result;
+		parameter<uint32> R_NoBoardAlight                      := sum(uint32(not(OD_R/IsBoardAlightAllowed) && not(OD_R/impl/IsOD_completely_foreign) && not(OD_R/impl/IsStartEndWithinSameStopCluster)));
+		attribute<uint32> R_NoBoardAlight_PerAgency (Agencies) := sum_uint32(not(OD_R/IsBoardAlightAllowed) && not(OD_R/impl/IsOD_completely_foreign) && not(OD_R/impl/IsStartEndWithinSameStopCluster), OD_R/Agency_rel);
+
+		// Rides that drop out only through the boarding and alighting rule, for a check by hand.
+		Template NoBoardAlight_T
+		{
+			unit<uint32>      OD;
+			attribute<bool>   Selected (OD);
+			parameter<string> csvName;
+			///
+			unit<uint32> Rows := select_with_org_rel(not(OD/IsBoardAlightAllowed) && not(OD/impl/IsStartEndWithinSameStopCluster) && Selected)
+			, StorageName = "=csvName", StorageType = "gdalwrite.vect"
+			{
+				attribute<string> agency     := Agencies/label[OD/Agency_rel[org_rel]];
+				attribute<string> route      := Routes/route_short_name[OD/Route_rel[org_rel]] + ' ' + Routes/route_long_name[OD/Route_rel[org_rel]];
+				attribute<string> from_stop  := RawStops/stop_name[SourceData/Infrastructure/GTFS/RelevantSelection/Stops/org_rel[OD/From_Stop_rel[org_rel]]];
+				attribute<string> to_stop    := RawStops/stop_name[SourceData/Infrastructure/GTFS/RelevantSelection/Stops/org_rel[OD/To_Stop_rel[org_rel]]];
+				attribute<string> departure  := Time/Label[OD/From_Time_rel[org_rel]];
+				attribute<string> arrival    := Time/Label[OD/To_Time_rel[org_rel]];
+				attribute<bool>   can_board  := OD/ThisSet/NodeSet/CanBoard[OD/OrgZone_rel[org_rel]];
+				attribute<bool>   can_alight := OD/ThisSet/NodeSet/CanAlight[OD/DstZone_rel[org_rel]];
+			}
+		}
+		container         L_NoBoardAlight_List                 := NoBoardAlight_T(OD_L, OD_L/IsDomesticRide, FileStem+'_L_no_board_alight.csv');
+		container         R_NoBoardAlight_List                 := NoBoardAlight_T(OD_R, not(OD_R/impl/IsOD_completely_foreign), FileStem+'_R_no_board_alight.csv');
+
+		// Example rides of OD_L between a few stations around the HSL, for a check by hand.
+		unit<uint32> ExampleStations : nrofrows = 8
+		{
+			attribute<string>      code        : ['shl', 'rtd', 'asd', 'asdz', 'hvs', 'bd', 'ut', 'ah'];
+			attribute<NS_Stations> Station_rel := rlookup(code, NS_Stations/code);
+		}
+		attribute<bool>   IsExample                 (L_Result) := IsDefined(rlookup(L_Result/First_NS_Station, ExampleStations/Station_rel)) && IsDefined(rlookup(L_Result/Last_NS_Station, ExampleStations/Station_rel));
+		unit<uint32> Examples := select_with_org_rel(IsExample)
+		, StorageName = "=FileStem+'_L_rides.csv'", StorageType = "gdalwrite.vect"
+		{
+			attribute<string> agency         := Agencies/label[L_Result/Agency_rel[org_rel]];
+			attribute<string> route          := Routes/route_short_name[L_Result/Route_rel[org_rel]] + ' ' + Routes/route_long_name[L_Result/Route_rel[org_rel]];
+			attribute<string> from_station   := NS_Stations/code[L_Result/First_NS_Station[org_rel]];
+			attribute<string> to_station     := NS_Stations/code[L_Result/Last_NS_Station[org_rel]];
+			attribute<string> departure      := Time/Label[L_Result/From_Time_rel[org_rel]];
+			attribute<string> arrival        := Time/Label[L_Result/To_Time_rel[org_rel]];
+			attribute<uint32> TE             := OD_L/impl/TariffUnits[L_Result/org_rel[org_rel]];
+			attribute<Ct>     Price_L        := L_Result/Price_L[org_rel];
+			attribute<Ct>     Price_S        := L_Result/Price_S[org_rel];
+			attribute<string> trip_surcharge := MakeDefined(Trains/name[L_Result/TripSurcharge_rel[org_rel]], '');
+		}
+
+		parameter<string> Report                               :=
+			'NS (OD_L): ' + string(L_Rides) + ' rides, ' + string(L_NoBoardAlight) + ' dropped only for lack of boarding or alighting, ' + string(L_Foreign) + ' not domestic, ' + string(L_Result_Rides) + ' in Result, of which ' + string(L_NSInt_Result) + ' NS International'
+			+ ' | L without boarding or alighting, per agency: ' + asList(L_NoBoardAlight_PerAgency > 0 ? Agencies/label + ' ' + string(L_NoBoardAlight_PerAgency) : '', ' ')
+			+ ' | trip surcharge per product (rides with a surcharge / rides on the product): ' + asList(Trains/name + ' ' + string(L_Surcharge_PerProduct) + '/' + string(L_Product_PerProduct), ', ')
+			+ ' | regional (OD_R): ' + string(R_Rides) + ' rides, ' + string(R_NoBoardAlight) + ' dropped only for lack of boarding or alighting, ' + string(R_Result_Rides) + ' in Result'
+			+ ' | R without boarding or alighting, per agency: ' + asList(R_NoBoardAlight_PerAgency > 0 ? Agencies/label + ' ' + string(R_NoBoardAlight_PerAgency) : '', ' ')
+		, StorageName = "=FileStem+'_net_report.txt'", StorageType = "str"
+		, ExplicitSuppliers = "Examples";
+	}
+}

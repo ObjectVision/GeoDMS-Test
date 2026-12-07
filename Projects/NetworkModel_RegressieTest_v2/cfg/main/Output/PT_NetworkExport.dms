@@ -1,0 +1,798 @@
+// The public transport network in a time window, for GIS. All trips of ExportDay that overlap the
+// window WindowBegin to WindowEnd, with their route and attributes, deduplicated in three ways: per route variant (route and shape), per
+// segment between two nodes of stops (per mode), and per stretch of the network, where a segment that skips stops counts on the stretches
+// it runs over; the attributes of the trips are aggregated. The tables in Tables are for the GUI (colour by Mode_rel,
+// FlexClass_rel or a number); Generate writes them as gpkg, parquet or csv.
+container PT_NetworkExport
+:	using = "units;Classifications;SourceData/Infrastructure/GTFS/LoadFeeds"
+,	Descr = "The public transport network in a time window: the trips of ExportDay that overlap the window WindowBegin to WindowEnd (Tables/TripsInWindow), per route variant (Tables/RouteVariants), per segment between nodes of stops (Tables/Segments), per stretch with also the lines that run over it without stopping (Tables/Stretches) and the nodes themselves (Tables/StopNodes), to view in the GUI or to write with Generate to %LocalDataProjDir%/Output/ptwindow_<feed>_<day>_<window>_<layer>.<ExportFormat>, with the report beside them."
+{
+	// SETTINGS
+	parameter<string>  ExportDay            := ModelParameters/Impl/Analysis_date
+	,	Descr = "The day (yyyymmdd) whose trips are searched, any day the loaded feed covers; the feed is the one of the analysis moment of the model (ModelParameters/AnalysisMoment, ModelParameters/Impl/GTFS_file_date), the report names its first and last date, and the default is the analysis date itself.",	IntegrityCheck = "strlen(this) == 8";
+	parameter<string>  WindowBegin          := '07:00'
+	,	Descr = "Start of the window, HH:MM on the time axis of ExportDay (seconds since 00:00; after 24:00 the following night, up to 47:59).",	IntegrityCheck = "strlen(this) == 5 && substr(this, 2, 1) == ':'";
+	parameter<string>  WindowEnd            := '09:00'
+	,	Descr = "End of the window, HH:MM, after WindowBegin.",	IntegrityCheck = "strlen(this) == 5 && substr(this, 2, 1) == ':'";
+	parameter<m>       StopClusterDistance  := ModelParameters/Advanced/DistanceStopClusters
+	,	Descr = "Stops within this distance of each other, and so on (single linkage), form a node, such as the platforms of a station or the stops on both sides of a street; at 0 m only stops at the same location.";
+	parameter<m>       MaxDistanceStopShape := 100[m]
+	,	Descr = "A stop farther than this from the shape of its trip is not projected onto the shape, and the segment becomes a straight line.";
+	parameter<bool>    SegmentsUndirected   := true
+	,	Descr = "TRUE makes the trips in both directions between the same nodes one segment (with nr_forward and nr_backward, forward starting at the node with the lowest number); FALSE gives a segment per direction.";
+	parameter<uint32>  MaxSkippedStops      := 50
+	,	Descr = "A segment that skips more stops than this is not laid over the stretches in between (Tables/Stretches); it limits the number of chains of consecutive links that are compared per trip.";
+	parameter<float32> ChainLengthTolerance := 0.02f
+	,	Descr = "Share of the length of a segment by which a chain of other segments between its two nodes may differ, for the segment to count as running over that chain without stopping (Tables/Stretches), plus ChainLengthMargin; a wider tolerance also lets in loops and detours.";
+	parameter<m>       ChainLengthMargin    := 50[m]
+	,	Descr = "Distance added to ChainLengthTolerance times the length of the segment, for shapes of the same road that differ slightly between trips.";
+	parameter<m>       SkippedStopDistance  := 30[m]
+	,	Descr = "A segment counts as running past the stops of a chain only when each of them lies within this distance of its line; a stop on a parallel street lies farther away.";
+	parameter<string>  ExportFormat         := 'gpkg'
+	,	Descr = "The format of Generate: gpkg, parquet (zstd) or csv (with the geometry as WKT).",	IntegrityCheck = "this == 'gpkg' || this == 'parquet' || this == 'csv'";
+
+	// DERIVED
+	parameter<Time>    WindowBeginMoment    := value(uint32(substr(WindowBegin, 0, 2)) * 3600 + uint32(substr(WindowBegin, 3, 2)) * 60, Time), Descr = "WindowBegin as a moment on the time axis (seconds since 00:00).";
+	parameter<Time>    WindowEndMoment      := value(uint32(substr(WindowEnd, 0, 2)) * 3600 + uint32(substr(WindowEnd, 3, 2)) * 60, Time)
+	,	IntegrityCheck = "WindowBeginMoment < this && uint32(this) < #Time", Descr = "WindowEnd as a moment on the time axis (seconds since 00:00).";
+	parameter<float32> WindowHours          := float32(uint32(WindowEndMoment) - uint32(WindowBeginMoment)) / 3600f, Descr = "Length of the window in hours, for the counts per hour.";
+	parameter<string>  Window               := Time/TemplatableTextShrt[WindowBeginMoment] + '-' + Time/TemplatableTextShrt[WindowEndMoment], Descr = "The window as text, for the file names.";
+	parameter<string>  FileStem             := '%LocalDataProjDir%/Output/ptwindow_' + ModelParameters/Impl/GTFS_file_date + '_' + ExportDay + '_' + Window, Descr = "Path of the output files without the layer and the extension.";
+
+	unit<uint32>       Trips                := SourceData/Infrastructure/GTFS/RelevantSelection/Trips;
+	unit<uint32>       Routes               := SourceData/Infrastructure/GTFS/RelevantSelection/Routes;
+
+	container Classes : Descr = "The classes by which the tables of the map are coloured: mode and flex class."
+	{
+		unit<uint8> ModeClasses := GTFS_Modes/Selection
+		,	Descr = "The modes of the model, with the colours of GTFS_Modes/List for the map."
+		{
+			attribute<uint32> PenColor := rjoin(GTFS_Modes/Selection/ModeNr, GTFS_Modes/List/ModeNr, GTFS_Modes/List/PenColor), DialogType = "PenColor";
+			attribute<int16>  PenWidth : [3, 3, 3, 2, 3, 1, 1, 1, 1], DialogType = "PenWidth", Descr = "Line width in pixels, in the order of GTFS_Modes/Selection: tram, metro, train and ferry wider than bus.";
+		}
+		unit<uint8> FlexClasses : nrofrows = 3, Descr = "Flex class of a trip, route variant or segment: fixed timetable, partly flex or flex."
+		{
+			attribute<string> name     : ['vast', 'deels_flex', 'flex'];
+			attribute<string> label    : ['vaste dienstregeling', 'deels flex', 'flex'];
+			attribute<uint32> PenColor : [rgb(100, 100, 100), rgb(255, 160, 0), rgb(220, 0, 0)], DialogType = "PenColor";
+			attribute<int16>  PenWidth : [2, 3, 3], DialogType = "PenWidth";
+			container         V        := for_each_nedv(name, string(id(.)) + '[..]', void, .);
+		}
+	}
+
+	container Impl
+	{
+		// THE DAY: D-1, D and D+1 around ExportDay, as LoadFeeds/ServiceDays does for Analysis_date, but with the day and the window of this export.
+		unit<uint32> DayUnit : nrofrows = 1
+		{
+			attribute<uint32> yyyymmdd := const(uint32(ExportDay), .);
+		}
+		container            DayNumber                   := /Templates/DayNr_T(DayUnit, DayUnit/yyyymmdd);
+
+		unit<uint32> Days : nrofrows = 3
+		,	Descr = "D-1, D and D+1 around ExportDay, on the time axis of D: of D-1 the stop_times after midnight (GTFS time 24:00 and later, minus 24 hours), of D all, of D+1 the trips that lie entirely before 24:00 GTFS time (plus 24 hours), and of each day only the trips that overlap the window."
+		{
+			attribute<string>        name                 : ['Gisteren', 'Vandaag', 'Morgen'];
+			attribute<string>        label                : ['D-1', 'D', 'D+1'];
+			attribute<uint32>        AddSec               : [0, 0, 86400];
+			attribute<uint32>        SubSec               : [86400, 0, 0];
+			attribute<uint32>        MinDepartureDay      : [1, 0, 0], Descr = "The GTFS day (Time/Day) of the departure of a stop_time is at least this.";
+			attribute<uint32>        MaxArrivalDay        : [1, 1, 0], Descr = "The GTFS day of the arrival of a stop_time is at most this.";
+			attribute<bool>          CountsDST            : [false, true, true], Descr = "Does a daylight saving time change on this day shift the times? Not on D-1, because of D-1 only the times after midnight count.";
+			attribute<uint32>        DayNr                := first(DayNumber/DayNr) + id(.) - 1;
+			container                Civil                := /Templates/CivilDate_T(., DayNr);
+			attribute<uint32>        yyyymmdd             := Civil/yyyymmdd;
+			attribute<Weekdays>      Weekday_rel          := value((DayNr + 3) % 7, Weekdays);
+			attribute<bool>          IsDSTChange          := Weekday_rel == Weekdays/V/sunday && (Civil/M == 3 || Civil/M == 10) && Civil/D >= 25;
+			attribute<bool>          IsNeeded             := union_data(., WindowBeginMoment < ModelParameters/Impl/PrevServiceDayTailEnd, true, uint32(WindowEndMoment) > 86400)
+			,	Descr = "Is the day needed for the window? D always; D-1 when the window starts before ModelParameters/Impl/PrevServiceDayTailEnd; D+1 when it runs past midnight.";
+			attribute<CalendarDates> CalendarDate_rel     := rlookup(yyyymmdd, CalendarDates/yyyymmdd);
+			attribute<uint32>        NrTrips              := MakeDefined(CalendarDates/NrTrips[CalendarDate_rel], 0);
+			attribute<uint32>        MaxTrips_SameWeekday := MakeDefined(CalendarDates/MaxTrips_PerWeekday[Weekday_rel], 0);
+			attribute<float32>       TripShare            := MaxTrips_SameWeekday > 0 ? float32(NrTrips) / float32(MaxTrips_SameWeekday) : 0f;
+			attribute<bool>          IsComplete           := TripShare >= ModelParameters/Advanced/MinServiceDayTripShare, Descr = "Does the day have at least ModelParameters/Advanced/MinServiceDayTripShare of the trips of the busiest day with the same weekday in the feed?";
+			attribute<string>        Report               := label + ' ' + string(yyyymmdd) + ' (' + Weekdays/name[Weekday_rel] + '): ' + string(NrTrips) + ' trips, '
+			                                                 + string(round(TripShare * 100f)) + '% of the busiest ' + Weekdays/name[Weekday_rel] + ' in the feed'
+			                                                 + (IsNeeded ? (IsComplete ? '' : ', INCOMPLETE') : ', not needed for this window')
+			                                                 + (IsDSTChange ? ', change of daylight saving time' : '');
+			attribute<string>        NetPath              := 'PerDay/' + name + '/Net/Links';
+		}
+		parameter<bool>      Check_DaysComplete          := all(!Days/IsNeeded || Days/IsComplete)
+		,	IntegrityCheck = "Check_DaysComplete == True"
+		,	Descr = "Is every day the window needs in the feed with at least ModelParameters/Advanced/MinServiceDayTripShare of the trips of the busiest day with the same weekday? See DaysReport.";
+		parameter<bool>      Check_NoDSTChange           := all(!(Days/IsDSTChange && Days/IsNeeded && Days/CountsDST))
+		,	IntegrityCheck = "Check_NoDSTChange == True"
+		,	Descr = "Is none of the days the window needs (apart from D-1) a day with a daylight saving time change?";
+		parameter<string>    DaysReport                  := asList(Days/Report, '; ');
+		parameter<string>    FeedReport                  := 'feed ' + ModelParameters/Impl/GTFS_file_date + ' with dates from ' + string(min(CalendarDates/yyyymmdd)) + ' up to and including ' + string(max(CalendarDates/yyyymmdd));
+
+		// THE ROUTES IN THE NETWORKS OF THE MODEL: the conditions on the ride links of NetworkSetup/PublicTransport_Prep/Set_R and Set_L, per route.
+		attribute<bool>      RouteInPTnet       (Routes) := (Agencies/IsRO[Routes/Agency_rel] || (Agencies/IsLnet[Routes/Agency_rel] && not(Routes/IsWithoutNSTicket)))
+		                                                    && (ModelParameters/Advanced/IncludeFlex || not(Routes/IsFlex))
+		,	Descr = "Do the trips of the route join the regional network (Agencies/IsRO) or the L network (Agencies/IsLnet without Routes/IsWithoutNSTicket), and with IncludeFlex FALSE is it not a flex route? As Set_R and Set_L in PublicTransport_Prep.";
+
+		// THE LINKS OF THE TRIPS ON THE TIME AXIS OF THE EXPORT DAY
+		attribute<Time>      TripEnd          (RawTrips) := max(RawStopTimes/arrivalTime/TimesVector/Time_rel, RawStopTimes/RawTrip_rel), Descr = "The last arrival of the trip, in GTFS time; RawTrips/StartTime is the first departure.";
+		attribute<uint32>    DepartureDay (RawStopTimes) := Time/Day[RawStopTimes/departureTime/TimesVector/Time_rel];
+		attribute<uint32>    ArrivalDay   (RawStopTimes) := Time/Day[RawStopTimes/arrivalTime/TimesVector/Time_rel];
+
+		Template PartOfDay_T : Descr = "The trips of one day of Days that run on its date and overlap the window, with their links on the time axis of D."
+		{
+			parameter<Days> d;
+			///
+			parameter<uint32> DateNr                 := Days/yyyymmdd[d];
+			parameter<uint32> AddSec                 := Days/AddSec[d];
+			parameter<uint32> SubSec                 := Days/SubSec[d];
+			attribute<bool>   ServiceRuns (Services) := sum(uint32(Calendar_dates/nDate == DateNr) * Calendar_dates/nType, Calendar_dates/Services_rel) == 1
+			,	Descr = "Does the service run on DateNr? As LoadFeeds/Services/Today_exc does for Analysis_date.";
+			attribute<bool>   TripRuns    (RawTrips) := ServiceRuns[RawTrips/Services_rel]
+			                                            && uint32(RawTrips/StartTime) + AddSec < uint32(WindowEndMoment) + SubSec
+			                                            && uint32(TripEnd) + AddSec > uint32(WindowBeginMoment) + SubSec
+			,	Descr = "Does the trip run on DateNr, and does it then overlap the window?";
+			attribute<bool>   FlexOptionKept (FlexOptions) := /Templates/FirstOfBlock(FlexOptions, FlexOptions/Group, FlexOptions/Group_rel, FlexOptions/StartSec, ServiceRuns[RawTrips/Services_rel[FlexOptions/org_rel]])
+			,	Descr = "Is the flex option the first of its block among the trips that run on DateNr? As LoadFeeds/FlexOptions/KeepToday for Analysis_date.";
+			attribute<bool>   KeepFlexOption (RawTrips) := = ModelParameters/Impl/ThinFlexOptions ? 'not(RawTrips/IsFlex) || MakeDefined(FlexOptionKept[RawTrips/FlexOption_rel], true)' : 'const(true, RawTrips, bool)'
+			,	Descr = "Does the trip join the public transport network of the model on DateNr? Only a thinned flex option does not, as LoadFeeds/RawTrips/KeepFlexOptionToday for Analysis_date.";
+			container         Net                    := DayLinks_T(TripRuns[RawStopTimes/RawTrip_rel] && DepartureDay >= Days/MinDepartureDay[d] && ArrivalDay <= Days/MaxArrivalDay[d], AddSec, SubSec);
+		}
+		container            PerDay                      := for_each_ne(Days/name, 'PartOfDay_T(value(' + string(id(Days)) + ', Days))');
+
+		unit<uint32> Links := ='union_unit(' + asList(Days/NetPath, ', ') + ')'
+		,	Descr = "The links (from stop to stop) of all trips of the three days that overlap the window.",	ExplicitSuppliers = "Check_DaysComplete;Check_NoDSTChange"
+		{
+			attribute<Days>       Day_rel        := ='union_data(., ' + asList('const(value(' + string(id(Days)) + ', Days), ' + Days/NetPath + ', Days)', ', ') + ')';
+			attribute<RawTrips>   RawTrip_rel    := ='union_data(., ' + asList(Days/NetPath + '/RawTrip_rel', ', ') + ')';
+			attribute<RawStopTimes> StopTime_rel := ='union_data(., ' + asList(Days/NetPath + '/org_rel', ', ') + ')';
+			attribute<uint32>     Ordinal        := RawStopTimes/ordered_ord[StopTime_rel], Descr = "Position of the stop time of departure within its trip, from 0.";
+			attribute<RawStops>   FromStop_rel   := ='union_data(., ' + asList(Days/NetPath + '/From_RawStop_rel', ', ') + ')';
+			attribute<RawStops>   ToStop_rel     := ='union_data(., ' + asList(Days/NetPath + '/To_RawStop_rel', ', ') + ')';
+			attribute<Time>       depTime        := ='union_data(., ' + asList(Days/NetPath + '/depTime', ', ') + ')';
+			attribute<Time>       arrTime        := ='union_data(., ' + asList(Days/NetPath + '/arrTime', ', ') + ')';
+			attribute<bool>       InWindow       := depTime < WindowEndMoment && arrTime > WindowBeginMoment;
+			attribute<float32>    Traveltime_min := float32(sub_or_null(uint32(arrTime), uint32(depTime))) / 60f;
+			attribute<Routes>     Route_rel      := Trips/Route_rel[RawTrip_rel];
+			attribute<Agencies>   Agency_rel     := Trips/Agency_rel[RawTrip_rel];
+			attribute<Classes/ModeClasses> Mode_rel := Trips/Mode_rel[RawTrip_rel];
+			attribute<Shapes/Uq>  Shape_rel      := Trips/shapes_uq_rel[RawTrip_rel];
+			attribute<bool>       IsFlex         := RawTrips/IsFlex[RawTrip_rel];
+			attribute<bool>       InPTnet        := ='MakeDefined(RouteInPTnet[Route_rel], false) && union_data(., ' + asList('PerDay/' + Days/name + '/KeepFlexOption[' + Days/NetPath + '/RawTrip_rel]', ', ') + ')', Descr = "Does the trip of the link join the public transport network of the model on its day: is its route in a network of the model (RouteInPTnet), and is it not a thinned flex option (PartOfDay_T/KeepFlexOption)?";
+			attribute<c_Day_Trip> Day_Trip_rel   := combine_data(c_Day_Trip, Day_rel, RawTrip_rel);
+			attribute<TripInst>   TripInst_rel   := rlookup(Day_Trip_rel, TripInst/values);
+			attribute<Tables/StopNodes> FromNode_rel := StopNode_rel[FromStop_rel];
+			attribute<Tables/StopNodes> ToNode_rel := StopNode_rel[ToStop_rel];
+		}
+		unit<uint32>         VLinks                      := select_with_org_rel(Links/InWindow), Descr = "The links that run in the window.";
+
+		// TRIP INSTANCES: a trip on a day; the same trip_id often runs on several days.
+		unit<uint32>         c_Day_Trip                  := combine_unit_uint32(Days, RawTrips);
+		unit<uint32> TripInst := unique(Links/Day_Trip_rel)
+		{
+			attribute<Days>     Day_rel         := first_rel(values);
+			attribute<RawTrips> RawTrip_rel     := second_rel(values);
+			attribute<Time>     DepartureMoment := min(Links/depTime, Links/TripInst_rel);
+			attribute<Time>     ArrivalMoment   := max(Links/arrTime, Links/TripInst_rel);
+			attribute<bool>     InWindow        := DepartureMoment < WindowEndMoment && ArrivalMoment > WindowBeginMoment;
+			attribute<bool>     InPTnet         := any(Links/InPTnet, Links/TripInst_rel), Descr = "Does the trip join the public transport network of the model on its day? The same for all its links.";
+		}
+
+		container PerTrip
+		{
+			attribute<uint32>       NrStops (RawTrips) := pcount(RawStopTimes/RawTrip_rel);
+			attribute<RawStopTimes> FirstST (RawTrips) := min_index(RawStopTimes/Stop_Sequence, RawStopTimes/RawTrip_rel);
+			attribute<RawStopTimes> LastST  (RawTrips) := max_index(RawStopTimes/Stop_Sequence, RawStopTimes/RawTrip_rel);
+		}
+
+		// Trips without a shape get a line along their stops.
+		unit<uint32>         TripsWithoutShape           := select_with_org_rel(not(Tables/TripsInWindow/has_shape));
+		unit<uint32> StopLines := unique(Tables/TripsInWindow/RawTrip_rel[TripsWithoutShape/org_rel])
+		{
+			attribute<rdc> geometry (arc) := points2sequence(StopLineST/geom_point, StopLineST/StopLine_rel, StopLineST/ordinal);
+		}
+		attribute<StopLines> StopLine_rel (RawStopTimes) := rlookup(RawStopTimes/RawTrip_rel, StopLines/values);
+		unit<uint32> StopLineST := select(IsDefined(StopLine_rel))
+		{
+			attribute<StopLines> StopLine_rel := collect_by_cond(., ../StopLine_rel);
+			attribute<RawStops>  Stop_rel     := collect_by_cond(., RawStopTimes/RawStop_rel);
+			attribute<uint32>    ordinal      := collect_by_cond(., RawStopTimes/ordered_ord);
+			attribute<rdc>       geom_point   := RawStops/geometry[Stop_rel];
+		}
+
+		// ROUTE VARIANTS: per route and shape, for trips without a shape per route and stop pattern (first and last stop, number of stops,
+		// as LoadFeeds/FlexOptions/PatternKey).
+		unit<uint64>         c_Route_Shape               := combine_unit_uint64(Routes, Shapes/Uq);
+		unit<uint32>         NrStopsClass                := range(uint32, 0, 1024);
+		unit<uint64>         c_Route_Pattern             := combine_unit_uint64(Routes, RawStops, RawStops, NrStopsClass);
+		unit<uint32>         TripsWithShape              := select_with_org_rel(Tables/TripsInWindow/has_shape);
+		unit<uint32>         RV_Shape                    := unique(Tables/TripsInWindow/RV_Shape_key[TripsWithShape/org_rel]);
+		unit<uint32>         RV_Stops                    := unique(Tables/TripsInWindow/RV_Stops_key[TripsWithoutShape/org_rel]);
+
+		// NODES: stops within StopClusterDistance, as SourceData/Infrastructure/GTFS/PT_Hubs/HubClusters, over all stops of the feed, so
+		// that a cluster does not depend on the day or the window. The nodes are the clusters with departures or arrivals in the window
+		// (Tables/StopNodes), so their numbers do depend on the day and the window.
+		unit<uint32>         StopPairs                   := join_near_values(RawStops/geometry, RawStops/geometry, float64(StopClusterDistance));
+		unit<uint32>         Clusters                    := connected_parts(StopPairs/first_rel, StopPairs/second_rel);
+		attribute<uint32>    Departures       (RawStops) := sum_uint32(Links/InWindow, Links/FromStop_rel);
+		attribute<uint32>    Visits           (RawStops) := Departures + sum_uint32(Links/InWindow, Links/ToStop_rel);
+		attribute<uint32>    ClusterVisits    (Clusters) := sum(Visits, Clusters/PartNr);
+		attribute<RawStops>  MainStop         (Clusters) := max_index(Visits, Clusters/PartNr), Descr = "The stop of the cluster with the most departures and arrivals in the window; it gives the node its name and point.";
+		attribute<Tables/StopNodes> StopNode_rel (RawStops) := invert(Tables/StopNodes/org_rel)[Clusters/PartNr];
+
+		unit<uint32> NodeVisits := union_unit(VLinks, VLinks), Descr = "The departure and the arrival of every link in the window."
+		{
+			attribute<Tables/StopNodes>    Node_rel  := union_data(., Links/FromNode_rel[VLinks/org_rel], Links/ToNode_rel[VLinks/org_rel]);
+			attribute<Classes/ModeClasses> Mode_rel  := union_data(., Links/Mode_rel[VLinks/org_rel], Links/Mode_rel[VLinks/org_rel]);
+			attribute<Routes>              Route_rel := union_data(., Links/Route_rel[VLinks/org_rel], Links/Route_rel[VLinks/org_rel]);
+		}
+		unit<uint64>         c_Node_Mode                 := combine_unit_uint64(Tables/StopNodes, Classes/ModeClasses);
+		unit<uint32> NodeModes := unique(combine_data(c_Node_Mode, NodeVisits/Node_rel, NodeVisits/Mode_rel))
+		{
+			attribute<Tables/StopNodes>    Node_rel := first_rel(values);
+			attribute<Classes/ModeClasses> Mode_rel := second_rel(values);
+		}
+		unit<uint64>         c_Node_Route                := combine_unit_uint64(Tables/StopNodes, Routes);
+		unit<uint32> NodeRoutes := unique(combine_data(c_Node_Route, NodeVisits/Node_rel, NodeVisits/Route_rel))
+		{
+			attribute<Tables/StopNodes> Node_rel := first_rel(values);
+		}
+
+		// SEGMENTS: the links in the window between two different nodes, per pair of nodes and mode.
+		parameter<uint32>    NrWithinNode                := sum_uint32(Links/InWindow && Links/FromNode_rel == Links/ToNode_rel), Descr = "Number of links in the window within one node (between the platforms of a station, for example); they form no segment.";
+		parameter<uint32>    NrWithoutMode               := sum_uint32(Links/InWindow && Links/FromNode_rel != Links/ToNode_rel && !IsDefined(Links/Mode_rel)), Descr = "Number of links in the window between two nodes without a mode; they form no segment either.";
+		unit<uint64>         c_Node_Node_Mode            := combine_unit_uint64(Tables/StopNodes, Tables/StopNodes, Classes/ModeClasses);
+		unit<uint32> SegLinks := select_with_org_rel(Links/InWindow && Links/FromNode_rel != Links/ToNode_rel && IsDefined(Links/Mode_rel))
+		{
+			attribute<Tables/StopNodes> FromNode := Links/FromNode_rel[org_rel];
+			attribute<Tables/StopNodes> ToNode := Links/ToNode_rel[org_rel];
+			attribute<Tables/StopNodes> NodeA := SegmentsUndirected ? min_elem(FromNode, ToNode) : FromNode;
+			attribute<Tables/StopNodes> NodeB := SegmentsUndirected ? max_elem(FromNode, ToNode) : ToNode;
+			attribute<bool>      IsForward      := FromNode == NodeA;
+			attribute<Classes/ModeClasses> Mode_rel := Links/Mode_rel[org_rel];
+			attribute<c_Node_Node_Mode> Seg_key := combine_data(c_Node_Node_Mode, NodeA, NodeB, Mode_rel);
+			attribute<Tables/Segments> Seg_rel := rlookup(Seg_key, Tables/Segments/values);
+			attribute<RawStops>  FromStop_rel   := Links/FromStop_rel[org_rel];
+			attribute<RawStops>  ToStop_rel     := Links/ToStop_rel[org_rel];
+			attribute<Time>      depTime        := Links/depTime[org_rel];
+			attribute<float32>   Traveltime_min := Links/Traveltime_min[org_rel];
+			attribute<Routes>    Route_rel      := Links/Route_rel[org_rel];
+			attribute<Agencies>  Agency_rel     := Links/Agency_rel[org_rel];
+			attribute<Shapes/Uq> Shape_rel      := Links/Shape_rel[org_rel];
+			attribute<bool>      IsFlex         := Links/IsFlex[org_rel];
+			attribute<bool>      InPTnet        := Links/InPTnet[org_rel];
+			attribute<TripInst>  TripInst_rel   := Links/TripInst_rel[org_rel];
+			attribute<uint32>    Ordinal        := Links/Ordinal[org_rel];
+		}
+		unit<uint64>         c_Seg_Route                 := combine_unit_uint64(Tables/Segments, Routes);
+		unit<uint32> SegRoutes := unique(combine_data(c_Seg_Route, SegLinks/Seg_rel, SegLinks/Route_rel))
+		{
+			attribute<Tables/Segments> Seg_rel := first_rel(values);
+			attribute<Routes> Route_rel := second_rel(values);
+		}
+		unit<uint64>         c_Seg_Agency                := combine_unit_uint64(Tables/Segments, Agencies);
+		unit<uint32> SegAgencies := unique(combine_data(c_Seg_Agency, SegLinks/Seg_rel, SegLinks/Agency_rel))
+		{
+			attribute<Tables/Segments> Seg_rel    := first_rel(values);
+			attribute<Agencies>        Agency_rel := second_rel(values);
+		}
+
+		// The line of a segment: the part of the shape of a representative link, the first one in the window with a shape. Its stops A and B
+		// are projected onto the shape with connect_info_eq, the same projection as connect but only onto the own shape; the line runs from A
+		// to the projection of A, along the vertices of the shape to the projection of B, and on to B. Without a shape, with a stop farther
+		// than MaxDistanceStopShape, or with B not after A on the shape (a loop), it is the straight line from A to B.
+		container SegGeom
+		{
+			attribute<bool>      HasShape      (Tables/Segments) := any(IsDefined(SegLinks/Shape_rel), SegLinks/Seg_rel);
+			unit<uint32> LinksWithShape := select_with_org_rel(IsDefined(SegLinks/Shape_rel))
+			{
+				attribute<Tables/Segments> Seg_rel := SegLinks/Seg_rel[org_rel];
+				attribute<Time> depTime := SegLinks/depTime[org_rel];
+			}
+			attribute<SegLinks>  Rep           (Tables/Segments) := HasShape
+			                                                        ? LinksWithShape/org_rel[min_index(LinksWithShape/depTime, LinksWithShape/Seg_rel)]
+			                                                        : min_index(SegLinks/depTime, SegLinks/Seg_rel);
+			attribute<rdc>       PointA        (Tables/Segments) := RawStops/geometry[SegLinks/FromStop_rel[Rep]];
+			attribute<rdc>       PointB        (Tables/Segments) := RawStops/geometry[SegLinks/ToStop_rel[Rep]];
+
+			unit<uint32> WithShape := select_with_org_rel(HasShape)
+			{
+				attribute<Shapes/Uq> Shape_rel    := SegLinks/Shape_rel[Rep[org_rel]];
+				attribute<Arcs>      ShapeArc_rel := rlookup(Shape_rel, Arcs/values);
+				attribute<rdc>       A_point      := PointA[org_rel];
+				attribute<rdc>       B_point      := PointB[org_rel];
+				attribute<uint32>    SegA         := uint32(ProjA/SegmID);
+				attribute<uint32>    SegB         := uint32(ProjB/SegmID);
+				attribute<rdc>       CutA         := ProjA/CutPoint;
+				attribute<rdc>       CutB         := ProjB/CutPoint;
+				attribute<rdc>       BeginSegA    := Vertices/point[value(uint32(Arcs/FirstVertex[ShapeArc_rel]) + SegA, Vertices)], Descr = "The first vertex of the segment of the arc on which A lies.";
+				attribute<rdc>       dA           := CutA - BeginSegA;
+				attribute<rdc>       dB           := CutB - BeginSegA;
+				attribute<bool>      IsCuttable   := IsDefined(CutA) && IsDefined(CutB) && IsDefined(SegA) && IsDefined(SegB)
+				                                     && (SegA < SegB || (SegA == SegB && PointCol(dA) * PointCol(dA) + PointRow(dA) * PointRow(dA) <= PointCol(dB) * PointCol(dB) + PointRow(dB) * PointRow(dB))), Descr = "Can the shape be cut between A and B: are both projections found and does B not lie before A on the shape?";
+				attribute<m>         ConnectorLength := value(dist(CutA, A_point) + dist(CutB, B_point), m), Descr = "Length of the two connections from the stops to their projection on the shape.";
+			}
+			unit<uint32> Arcs := unique(WithShape/Shape_rel), Descr = "The shapes of the representative links."
+			{
+				attribute<rdc>      geometry (arc) := Shapes/Uq/geometry[values];
+				attribute<Vertices> FirstVertex    := min_index(Vertices/ordinal, Vertices/sequence_rel);
+			}
+			unit<uint32>         Vertices                        := sequence2points(Arcs/geometry);
+			parameter<float64>   MaxDistance2                    := float64(MaxDistanceStopShape) * float64(MaxDistanceStopShape)
+			,	Descr = "MaxDistanceStopShape squared, because connect_info_eq takes the maximum distance squared.";
+			container            ProjA                           := connect_info_eq(Arcs/geometry, id(Arcs), WithShape/A_point, WithShape/ShapeArc_rel, MaxDistance2);
+			container            ProjB                           := connect_info_eq(Arcs/geometry, id(Arcs), WithShape/B_point, WithShape/ShapeArc_rel, MaxDistance2);
+
+			// The points of all segments in a row: per segment A, the projection of A, the vertices SegA+1 up to and including SegB, the
+			// projection of B and B; or only A and B.
+			attribute<WithShape> WithShape_rel (Tables/Segments) := invert(WithShape/org_rel);
+			attribute<bool>      IsCuttable    (Tables/Segments) := MakeDefined(WithShape/IsCuttable[WithShape_rel], false);
+			attribute<uint32>    NrPoints      (Tables/Segments) := IsCuttable ? sub_or_null(WithShape/SegB[WithShape_rel], WithShape/SegA[WithShape_rel]) + 4 : 2, Descr = "Number of points of the line of the segment; sub_or_null because both branches are calculated, also where B lies before A.";
+			attribute<uint32>    Offset        (Tables/Segments) := cumulate(NrPoints) - NrPoints;
+			unit<uint32> Points := range(uint32, 0, sum(NrPoints))
+			{
+				attribute<Tables/Segments> Seg_rel    := classify(id(.), Offset);
+				attribute<uint32>          j          := id(.) - Offset[Seg_rel];
+				attribute<uint32>          n          := NrPoints[Seg_rel];
+				attribute<WithShape>       ms         := WithShape_rel[Seg_rel];
+				attribute<uint32>          Vertex     := j >= 2 && j + 2 < n ? uint32(Arcs/FirstVertex[WithShape/ShapeArc_rel[ms]]) + WithShape/SegA[ms] + sub_or_null(j, 1) : null_u;
+				attribute<rdc>             geom_point := j == 0 ? PointA[Seg_rel]
+				                                         : j + 1 == n ? PointB[Seg_rel]
+				                                         : j == 1 ? WithShape/CutA[ms]
+				                                         : j + 2 == n ? WithShape/CutB[ms]
+				                                         : Vertices/point[value(Vertex, Vertices)];
+			}
+		}
+
+		// SEGMENTS THAT SKIP STOPS: a segment skips stops when its two nodes are also the ends of a chain of two or more consecutive links of
+		// another trip of the same mode, of about the same length along the shapes, with each stop in between on the line of the segment. Its
+		// passages then run over the segments of that chain, and the segments that skip no stops are the stretches of the network
+		// (Tables/Stretches). An Intercity from Utrecht Centraal to Amsterdam Amstel so counts on each stretch of the Sprinter in between.
+		container SkippedStops
+		{
+			attribute<km>        AlongLength (Tables/Segments) := Tables/Segments/length_km - (SegGeom/IsCuttable ? convert(SegGeom/WithShape/ConnectorLength[SegGeom/WithShape_rel], km) : 0[km])
+			,	Descr = "Length of the segment along the shape, without the connections from the stops to the shape; of a straight segment its length.";
+			attribute<km>        Tolerance   (Tables/Segments) := AlongLength * ChainLengthTolerance + convert(ChainLengthMargin, km);
+
+			// The links of each trip instance in their order along the trip.
+			unit<uint32>         Ordinals                      := range(uint32, 0, max(Links/Ordinal) + 1), Descr = "The positions of the stop times within a trip.";
+			unit<uint64>         c_TripInst_Ordinal            := combine_unit_uint64(TripInst, Ordinals);
+			attribute<c_TripInst_Ordinal> TripOrd_key (SegLinks) := combine_data(c_TripInst_Ordinal, SegLinks/TripInst_rel, value(SegLinks/Ordinal, Ordinals));
+			unit<uint32> TripSeq := unique(TripOrd_key)
+			,	Descr = "The links of the segments in the order of their trip instance and their position in it."
+			{
+				attribute<TripInst>        TripInst_rel := first_rel(values);
+				attribute<SegLinks>        SegLink_rel  := invert(TripSeq_rel);
+				attribute<Tables/Segments> Seg_rel      := SegLinks/Seg_rel[SegLink_rel];
+				attribute<uint32>          Rank         := cumulate(const(1, ., uint32), TripInst_rel) - 1, Descr = "Position among the links of the segments of the trip instance, from 0.";
+				attribute<uint32>          NrInTrip     := pcount(TripInst_rel)[TripInst_rel];
+				attribute<km>              Length       := AlongLength[Seg_rel];
+				attribute<km>              CumLength    := cumulate(Length, TripInst_rel);
+			}
+			attribute<TripSeq>   TripSeq_rel (SegLinks)        := rlookup(TripOrd_key, TripSeq/values);
+
+			// Every chain of 2 up to MaxSkippedStops + 1 consecutive links of a trip, as its first link and its number of links, with the segment
+			// between its two ends if there is one.
+			unit<uint32> ChainStarts := select_with_org_rel(TripSeq/Rank + 2 <= TripSeq/NrInTrip)
+			{
+				attribute<uint32> NrChains := min_elem(MaxSkippedStops + 1, TripSeq/NrInTrip[org_rel] - TripSeq/Rank[org_rel]) - 1;
+				attribute<uint32> Offset   := cumulate(NrChains) - NrChains;
+			}
+			unit<uint32> Chains := range(uint32, 0, sum(ChainStarts/NrChains))
+			{
+				attribute<ChainStarts>         Start_rel := classify(id(.), ChainStarts/Offset);
+				attribute<uint32>              NrLinks   := cumulate(const(1, ., uint32), Start_rel) + 1, Descr = "2 for the first chain of its start, then one link more per chain.";
+				attribute<TripSeq>             First     := ChainStarts/org_rel[Start_rel];
+				attribute<TripSeq>             Last      := value(uint32(First) + NrLinks - 1, TripSeq);
+				attribute<Tables/StopNodes>    FromNode  := SegLinks/FromNode[TripSeq/SegLink_rel[First]];
+				attribute<Tables/StopNodes>    ToNode    := SegLinks/ToNode[TripSeq/SegLink_rel[Last]];
+				attribute<Tables/StopNodes>    NodeA     := SegmentsUndirected ? min_elem(FromNode, ToNode) : FromNode;
+				attribute<Tables/StopNodes>    NodeB     := SegmentsUndirected ? max_elem(FromNode, ToNode) : ToNode;
+				attribute<Classes/ModeClasses> Mode_rel  := SegLinks/Mode_rel[TripSeq/SegLink_rel[First]];
+				attribute<Tables/Segments>     Seg_rel   := rlookup(combine_data(c_Node_Node_Mode, NodeA, NodeB, Mode_rel), Tables/Segments/values);
+			}
+
+			// A chain fits a segment when its length is within the tolerance and each of its stops in between lies on the line of the segment.
+			unit<uint32> KeyChains := select_with_org_rel(IsDefined(Chains/Seg_rel)), Descr = "The chains between the two nodes of a segment of the same mode."
+			{
+				attribute<Tables/Segments> Seg_rel     := Chains/Seg_rel[org_rel];
+				attribute<uint32>          NrLinks     := Chains/NrLinks[org_rel];
+				attribute<TripSeq>         First       := Chains/First[org_rel];
+				attribute<km>              Length      := TripSeq/CumLength[Chains/Last[org_rel]] - TripSeq/CumLength[First] + TripSeq/Length[First];
+				attribute<bool>            FitsLength  := abs(Length - AlongLength[Seg_rel]) <= Tolerance[Seg_rel];
+				attribute<uint32>          NrInner     := NrLinks - 1;
+				attribute<uint32>          InnerOffset := cumulate(NrInner) - NrInner;
+				attribute<bool>            OnLine      := all(InnerStops/IsNear, InnerStops/KeyChain_rel), Descr = "Do all stops of the chain between its two ends lie within SkippedStopDistance of the line of the segment?";
+				attribute<bool>            Fits        := FitsLength && OnLine;
+			}
+			unit<uint32> InnerStops := range(uint32, 0, sum(KeyChains/NrInner)), Descr = "The stops of each chain between its two ends: the stops that the segment would skip."
+			{
+				attribute<KeyChains>       KeyChain_rel := classify(id(.), KeyChains/InnerOffset);
+				attribute<TripSeq>         TripSeq_rel  := value(uint32(KeyChains/First[KeyChain_rel]) + id(.) - KeyChains/InnerOffset[KeyChain_rel] + 1, TripSeq);
+				attribute<rdc>             point        := RawStops/geometry[SegLinks/FromStop_rel[TripSeq/SegLink_rel[TripSeq_rel]]];
+				attribute<Tables/Segments> Seg_rel      := KeyChains/Seg_rel[KeyChain_rel];
+				attribute<bool>            IsNear       := IsDefined(InnerProj/CutPoint);
+			}
+			parameter<float64>   SkippedStopDistance2          := float64(SkippedStopDistance) * float64(SkippedStopDistance), Descr = "SkippedStopDistance squared, because connect_info_eq takes the maximum distance squared.";
+			container            InnerProj                     := connect_info_eq(Tables/Segments/geometry, id(Tables/Segments), InnerStops/point, InnerStops/Seg_rel, SkippedStopDistance2);
+			unit<uint32> FitChains := select_with_org_rel(KeyChains/Fits)
+			{
+				attribute<Tables/Segments> Seg_rel := KeyChains/Seg_rel[org_rel];
+				attribute<uint32>          NrLinks := KeyChains/NrLinks[org_rel];
+				attribute<TripSeq>         First   := KeyChains/First[org_rel];
+			}
+			attribute<FitChains> Best (Tables/Segments) := max_index(FitChains/NrLinks, FitChains/Seg_rel), Descr = "Of the chains that fit the segment, the one with the most links, which follows the stops most closely.";
+
+			// The segments of the best chain of each segment that skips stops.
+			unit<uint32> Candidates := select_with_org_rel(IsDefined(Best))
+			{
+				attribute<uint32> NrParts := FitChains/NrLinks[Best[org_rel]];
+				attribute<uint32> Offset  := cumulate(NrParts) - NrParts;
+				attribute<bool>   IsValid := all(Parts/IsShorter, Parts/Candidate_rel), Descr = "Is every segment of the chain shorter than the segment itself? That keeps out a chain through the segment itself, and two segments that would each run over the other.";
+			}
+			unit<uint32> Parts := range(uint32, 0, sum(Candidates/NrParts)), Descr = "The segments of the chain of each candidate, in the order of the chain."
+			{
+				attribute<Candidates>      Candidate_rel := classify(id(.), Candidates/Offset);
+				attribute<Tables/Segments> SkipSeg_rel   := Candidates/org_rel[Candidate_rel];
+				attribute<TripSeq>         TripSeq_rel   := value(uint32(FitChains/First[Best[SkipSeg_rel]]) + id(.) - Candidates/Offset[Candidate_rel], TripSeq);
+				attribute<Tables/Segments> Seg_rel       := TripSeq/Seg_rel[TripSeq_rel];
+				attribute<bool>            IsShorter     := AlongLength[Seg_rel] < AlongLength[SkipSeg_rel];
+			}
+			attribute<Candidates> Candidate_rel (Tables/Segments) := invert(Candidates/org_rel);
+			attribute<bool>       SkipsStops    (Tables/Segments) := MakeDefined(Candidates/IsValid[Candidate_rel], false), Descr = "Does the segment skip the stops of a chain of other segments, over which its passages then run?";
+			attribute<uint32>     NrParts       (Tables/Segments) := Candidates/NrParts[Candidate_rel];
+			attribute<uint32>     PartStart     (Tables/Segments) := Candidates/Offset[Candidate_rel];
+			attribute<uint32>     NrSkipping    (Classes/ModeClasses) := sum_uint32(SkipsStops, Tables/Segments/Mode_rel), Descr = "Number of segments that skip stops, per mode, for the report.";
+			unit<uint8>           SkippingModes := select_with_org_rel(NrSkipping > 0);
+
+			// A round replaces each link on a segment that skips stops by the same link on each segment of its chain; a segment of the chain that
+			// skips stops itself is replaced in the next round. CheckStretches tells whether three rounds were enough.
+			Template Expand_T
+			{
+				unit<uint32>               In;
+				attribute<SegLinks>        SegLink_rel (In);
+				attribute<Tables/Segments> Seg_rel     (In);
+				attribute<bool>            IsPassing   (In);
+				///
+				attribute<uint32> NrOut  (In) := SkipsStops[Seg_rel] ? NrParts[Seg_rel] : 1;
+				attribute<uint32> Offset (In) := cumulate(NrOut) - NrOut;
+				unit<uint32> Out := range(uint32, 0, sum(NrOut))
+				{
+					attribute<In>              In_rel      := classify(id(.), Offset);
+					attribute<bool>            Expand      := SkipsStops[../Seg_rel[In_rel]];
+					attribute<SegLinks>        SegLink_rel := ../SegLink_rel[In_rel];
+					attribute<Tables/Segments> Seg_rel     := Expand ? Parts/Seg_rel[value(PartStart[../Seg_rel[In_rel]] + id(.) - Offset[In_rel], Parts)] : ../Seg_rel[In_rel];
+					attribute<bool>            IsPassing   := ../IsPassing[In_rel] || Expand;
+				}
+			}
+			container Round1 := Expand_T(SegLinks, id(SegLinks), SegLinks/Seg_rel, const(false, SegLinks, bool));
+			container Round2 := Expand_T(Round1/Out, Round1/Out/SegLink_rel, Round1/Out/Seg_rel, Round1/Out/IsPassing);
+			container Round3 := Expand_T(Round2/Out, Round2/Out/SegLink_rel, Round2/Out/Seg_rel, Round2/Out/IsPassing);
+
+			// The passages, lines and agencies per stretch.
+			attribute<Tables/Stretches> Stretch_rel (Tables/Segments) := invert(Tables/Stretches/org_rel);
+			unit<uint64>         c_Stretch_Route               := combine_unit_uint64(Tables/Stretches, Routes);
+			unit<uint64>         c_Stretch_Agency              := combine_unit_uint64(Tables/Stretches, Agencies);
+			unit<uint32> StretchLinks := Round3/Out
+			,	Descr = "Every link on every stretch it runs over: on its own segment, or on the segments of the chain when its segment skips stops."
+			{
+				attribute<Tables/Stretches> Stretch_rel      := ../Stretch_rel[Round3/Out/Seg_rel];
+				attribute<bool>             IsPassing        := Round3/Out/IsPassing, Descr = "Does the link run over the stretch without stopping at one of its nodes?";
+				attribute<Routes>           Route_rel        := SegLinks/Route_rel[Round3/Out/SegLink_rel];
+				attribute<Agencies>         Agency_rel       := SegLinks/Agency_rel[Round3/Out/SegLink_rel];
+				attribute<bool>             IsFlex           := SegLinks/IsFlex[Round3/Out/SegLink_rel];
+				attribute<bool>             InPTnet          := SegLinks/InPTnet[Round3/Out/SegLink_rel];
+				attribute<StretchRoutes>    StretchRoute_rel := rlookup(combine_data(c_Stretch_Route, Stretch_rel, Route_rel), StretchRoutes/values);
+			}
+			unit<uint32> StretchRoutes := unique(combine_data(c_Stretch_Route, StretchLinks/Stretch_rel, StretchLinks/Route_rel))
+			{
+				attribute<Tables/Stretches> Stretch_rel := first_rel(values);
+				attribute<Routes>           Route_rel   := second_rel(values);
+				attribute<bool>             HasStop     := any(!StretchLinks/IsPassing, StretchLinks/StretchRoute_rel), Descr = "Does the line stop at both nodes of the stretch at least once?";
+			}
+			unit<uint32> StretchAgencies := unique(combine_data(c_Stretch_Agency, StretchLinks/Stretch_rel, StretchLinks/Agency_rel))
+			{
+				attribute<Tables/Stretches> Stretch_rel := first_rel(values);
+				attribute<Agencies>         Agency_rel  := second_rel(values);
+			}
+		}
+	}
+
+	container Tables : using = "Impl;Classes", Descr = "The tables of the export, also for viewing in the GUI: the trips, route variants, nodes, segments and stretches in the window."
+	{
+		unit<uint32> TripsInWindow := select_with_org_rel(TripInst/InWindow)
+		,	Descr = "The trip instances (a trip on a day of Days) that overlap the window, with the shape of the trip or a line along its stops; a trip with only one stop has no link and is left out."
+		{
+			attribute<RawTrips>        RawTrip_rel      := TripInst/RawTrip_rel[org_rel];
+			attribute<Days>            Day_rel          := TripInst/Day_rel[org_rel];
+			attribute<Time>            DepartureMoment  := TripInst/DepartureMoment[org_rel];
+			attribute<Time>            ArrivalMoment    := TripInst/ArrivalMoment[org_rel];
+			attribute<Routes>          Route_rel        := Trips/Route_rel[RawTrip_rel];
+			attribute<Agencies>        Agency_rel       := Trips/Agency_rel[RawTrip_rel];
+			attribute<ModeClasses>     Mode_rel         := Trips/Mode_rel[RawTrip_rel];
+			attribute<FlexClasses>     FlexClass_rel    := is_flex ? FlexClasses/V/flex : FlexClasses/V/vast;
+			attribute<Shapes/Uq>       Shape_rel        := Trips/shapes_uq_rel[RawTrip_rel];
+			attribute<RawStops>        FirstStop_rel    := RawStopTimes/RawStop_rel[PerTrip/FirstST[RawTrip_rel]];
+			attribute<RawStops>        LastStop_rel     := RawStopTimes/RawStop_rel[PerTrip/LastST[RawTrip_rel]];
+			attribute<c_Route_Shape>   RV_Shape_key     := combine_data(c_Route_Shape, Route_rel, Shape_rel);
+			attribute<c_Route_Pattern> RV_Stops_key     := combine_data(c_Route_Pattern, Route_rel, FirstStop_rel, LastStop_rel, value(min_elem(nr_stops, 1023), NrStopsClass));
+			attribute<RouteVariants>   RouteVariant_rel := value(has_shape ? uint32(rlookup(RV_Shape_key, RV_Shape/values)) : #RV_Shape + uint32(rlookup(RV_Stops_key, RV_Stops/values)), RouteVariants);
+
+			attribute<rdc>             geometry   (arc) := has_shape ? Shapes/Uq/geometry[Shape_rel] : StopLines/geometry[rlookup(RawTrip_rel, StopLines/values)];
+			attribute<string>          trip_id          := RawTrips/trip_id[RawTrip_rel];
+			attribute<string>          service_day      := Days/label[Day_rel];
+			attribute<uint32>          service_date     := Days/yyyymmdd[Day_rel];
+			attribute<string>          departure        := Time/Label[DepartureMoment];
+			attribute<string>          arrival          := Time/Label[ArrivalMoment];
+			attribute<float32>         duration_min     := float32(sub_or_null(uint32(ArrivalMoment), uint32(DepartureMoment))) / 60f;
+			attribute<string>          line             := MakeDefined(Routes/route_short_name[Route_rel], '');
+			attribute<string>          line_name        := MakeDefined(Routes/route_long_name[Route_rel], '');
+			attribute<string>          agency           := Agencies/label[Agency_rel];
+			attribute<string>          mode             := ModeClasses/name[Mode_rel];
+			attribute<bool>            is_flex          := RawTrips/IsFlex[RawTrip_rel];
+			attribute<bool>            in_pt_network    := TripInst/InPTnet[org_rel], Descr = "Is the trip part of the public transport network of the model on its day? Not the trips of a route outside Set_R and Set_L (Impl/RouteInPTnet), nor the thinned flex options (LoadFeeds/FlexOptions).";
+			attribute<bool>            has_shape        := IsDefined(Shape_rel);
+			attribute<uint32>          nr_stops         := PerTrip/NrStops[RawTrip_rel];
+			attribute<string>          first_stop       := RawStops/stop_name[FirstStop_rel];
+			attribute<string>          last_stop        := RawStops/stop_name[LastStop_rel];
+			attribute<string>          headsign         := Read/Trips/data/trip_headsign[RawTrip_rel];
+			attribute<string>          direction_id     := Read/Trips/data/direction_id[RawTrip_rel];
+			attribute<float32>         length_km        := arc_length(geometry, m_f64)[km];
+		}
+
+		unit<uint32> RouteVariants := union_unit(RV_Shape, RV_Stops)
+		,	Descr = "The trips in the window, deduplicated per route and shape (without a shape, per route and stop pattern), with the fixed attributes of the first trip."
+		{
+			attribute<TripsInWindow> Rep_rel           := min_index(TripsInWindow/DepartureMoment, TripsInWindow/RouteVariant_rel);
+			attribute<Routes>        Route_rel         := TripsInWindow/Route_rel[Rep_rel];
+			attribute<Agencies>      Agency_rel        := TripsInWindow/Agency_rel[Rep_rel];
+			attribute<ModeClasses>   Mode_rel          := TripsInWindow/Mode_rel[Rep_rel];
+			attribute<FlexClasses>   FlexClass_rel     := TripsInWindow/FlexClass_rel[Rep_rel];
+
+			attribute<rdc>           geometry    (arc) := TripsInWindow/geometry[Rep_rel];
+			attribute<string>        line              := TripsInWindow/line[Rep_rel];
+			attribute<string>        line_name         := TripsInWindow/line_name[Rep_rel];
+			attribute<string>        agency            := TripsInWindow/agency[Rep_rel];
+			attribute<string>        mode              := TripsInWindow/mode[Rep_rel];
+			attribute<bool>          is_flex           := TripsInWindow/is_flex[Rep_rel];
+			attribute<uint32>        nr_trips          := pcount(TripsInWindow/RouteVariant_rel);
+			attribute<float32>       trips_per_hour    := float32(nr_trips) / WindowHours;
+			attribute<uint32>        nr_in_pt_network  := sum_uint32(TripsInWindow/in_pt_network, TripsInWindow/RouteVariant_rel);
+			attribute<string>        first_departure   := Time/Label[min(TripsInWindow/DepartureMoment, TripsInWindow/RouteVariant_rel)];
+			attribute<string>        last_departure    := Time/Label[max(TripsInWindow/DepartureMoment, TripsInWindow/RouteVariant_rel)];
+			attribute<float32>       mean_duration_min := mean(TripsInWindow/duration_min, TripsInWindow/RouteVariant_rel);
+			attribute<uint32>        nr_stops          := TripsInWindow/nr_stops[Rep_rel];
+			attribute<string>        first_stop        := TripsInWindow/first_stop[Rep_rel];
+			attribute<string>        last_stop         := TripsInWindow/last_stop[Rep_rel];
+			attribute<string>        geometry_source   := TripsInWindow/has_shape[Rep_rel] ? 'shape' : 'haltes';
+			attribute<float32>       length_km         := TripsInWindow/length_km[Rep_rel];
+		}
+
+		unit<uint32> StopNodes := select_with_org_rel(ClusterVisits > 0)
+		,	Descr = "Nodes of stops within StopClusterDistance with departures or arrivals in the window, at the location of their busiest stop."
+		{
+			attribute<RawStops> MainStop_rel        := MainStop[org_rel];
+			attribute<rdc>      geometry            := RawStops/geometry[MainStop_rel];
+			attribute<string>   node_name           := RawStops/stop_name[MainStop_rel];
+			attribute<uint32>   nr_stops            := sum_uint32(Visits > 0, StopNode_rel), Descr = "Number of stops of the node with departures or arrivals in the window.";
+			attribute<uint32>   nr_departures       := sum(Departures, StopNode_rel);
+			attribute<float32>  departures_per_hour := float32(nr_departures) / WindowHours;
+			attribute<string>   modes               := asList(ModeClasses/name[NodeModes/Mode_rel], ',', NodeModes/Node_rel);
+			attribute<uint32>   nr_lines            := pcount(NodeRoutes/Node_rel);
+		}
+
+		unit<uint32> Segments := unique(SegLinks/Seg_key)
+		,	Descr = "The links in the window between two nodes, deduplicated per pair of nodes (with SegmentsUndirected both directions together) and mode, with the attributes of their trips; the line follows the shape of the first trip with a shape (SegGeom)."
+		{
+			attribute<StopNodes>   FromNode_rel        := first_rel(values);
+			attribute<StopNodes>   ToNode_rel          := second_rel(values);
+			attribute<ModeClasses> Mode_rel            := combine_rel(values, 2);
+			attribute<Agencies>    Agency_rel          := modus(SegLinks/Agency_rel, SegLinks/Seg_rel), Descr = "The agency of most passages.";
+			attribute<FlexClasses> FlexClass_rel       := nr_flex == 0 ? FlexClasses/V/vast : nr_flex < nr_passages ? FlexClasses/V/deels_flex : FlexClasses/V/flex;
+
+			attribute<rdc>         geometry      (arc) := points2sequence(SegGeom/Points/geom_point, SegGeom/Points/Seg_rel, SegGeom/Points/j);
+			attribute<uint32>      from_node           := uint32(FromNode_rel);
+			attribute<uint32>      to_node             := uint32(ToNode_rel);
+			attribute<string>      from_name           := StopNodes/node_name[FromNode_rel];
+			attribute<string>      to_name             := StopNodes/node_name[ToNode_rel];
+			attribute<string>      mode                := ModeClasses/name[Mode_rel];
+			attribute<uint32>      nr_passages         := pcount(SegLinks/Seg_rel);
+			attribute<float32>     passages_per_hour   := float32(nr_passages) / WindowHours;
+			attribute<uint32>      nr_forward          := sum_uint32(SegLinks/IsForward, SegLinks/Seg_rel);
+			attribute<uint32>      nr_backward         := nr_passages - nr_forward;
+			attribute<uint32>      nr_lines            := pcount(SegRoutes/Seg_rel);
+			attribute<string>      line_list           := asList(MakeDefined(Routes/route_short_name[SegRoutes/Route_rel], '?'), ',', SegRoutes/Seg_rel);
+			attribute<string>      agency_list         := asList(Agencies/label[SegAgencies/Agency_rel], ',', SegAgencies/Seg_rel);
+			attribute<string>      agency              := Agencies/label[Agency_rel];
+			attribute<uint32>      nr_flex             := sum_uint32(SegLinks/IsFlex, SegLinks/Seg_rel);
+			attribute<float32>     flex_share          := float32(nr_flex) / float32(nr_passages);
+			attribute<string>      flex_class          := FlexClasses/label[FlexClass_rel];
+			attribute<uint32>      nr_in_pt_network    := sum_uint32(SegLinks/InPTnet, SegLinks/Seg_rel);
+			attribute<float32>     min_traveltime_min  := min(SegLinks/Traveltime_min, SegLinks/Seg_rel);
+			attribute<float32>     mean_traveltime_min := mean(SegLinks/Traveltime_min, SegLinks/Seg_rel);
+			attribute<string>      first_departure     := Time/Label[min(SegLinks/depTime, SegLinks/Seg_rel)];
+			attribute<string>      last_departure      := Time/Label[max(SegLinks/depTime, SegLinks/Seg_rel)];
+			attribute<float32>     length_km           := arc_length(geometry, m_f64)[km];
+			attribute<string>      geometry_source     := SegGeom/IsCuttable ? 'shape' : 'recht';
+		}
+
+		unit<uint32> Stretches := select_with_org_rel(!SkippedStops/SkipsStops)
+		,	Descr = "The stretches of the network: the segments that skip no stops, with every line and passage that runs over them, also those of the segments that skip their nodes and run over a chain of stretches (Impl/SkippedStops); the line is that of the segment."
+		{
+			attribute<StopNodes>   FromNode_rel         := Segments/FromNode_rel[org_rel];
+			attribute<StopNodes>   ToNode_rel           := Segments/ToNode_rel[org_rel];
+			attribute<ModeClasses> Mode_rel             := Segments/Mode_rel[org_rel];
+			attribute<Agencies>    Agency_rel           := modus(SkippedStops/StretchLinks/Agency_rel, SkippedStops/StretchLinks/Stretch_rel), Descr = "The agency of most passages.";
+			attribute<FlexClasses> FlexClass_rel        := nr_flex == 0 ? FlexClasses/V/vast : nr_flex < nr_passages ? FlexClasses/V/deels_flex : FlexClasses/V/flex;
+
+			attribute<rdc>         geometry       (arc) := Segments/geometry[org_rel];
+			attribute<uint32>      from_node            := Segments/from_node[org_rel];
+			attribute<uint32>      to_node              := Segments/to_node[org_rel];
+			attribute<string>      from_name            := Segments/from_name[org_rel];
+			attribute<string>      to_name              := Segments/to_name[org_rel];
+			attribute<string>      mode                 := Segments/mode[org_rel];
+			attribute<uint32>      nr_lines             := pcount(SkippedStops/StretchRoutes/Stretch_rel), Descr = "Number of lines (routes) that run over the stretch, stopping at its nodes or not.";
+			attribute<uint32>      nr_lines_stopping    := sum_uint32(SkippedStops/StretchRoutes/HasStop, SkippedStops/StretchRoutes/Stretch_rel), Descr = "Number of lines that stop at both nodes of the stretch at least once: nr_lines of the segment.";
+			attribute<uint32>      nr_lines_nonstop     := nr_lines - nr_lines_stopping, Descr = "Number of lines that run over the stretch without ever stopping at both of its nodes.";
+			attribute<string>      line_list            := asList(MakeDefined(Routes/route_short_name[SkippedStops/StretchRoutes/Route_rel], '?'), ',', SkippedStops/StretchRoutes/Stretch_rel);
+			attribute<uint32>      nr_passages          := pcount(SkippedStops/StretchLinks/Stretch_rel);
+			attribute<float32>     passages_per_hour    := float32(nr_passages) / WindowHours;
+			attribute<uint32>      nr_passages_stopping := sum_uint32(!SkippedStops/StretchLinks/IsPassing, SkippedStops/StretchLinks/Stretch_rel), Descr = "Number of passages that stop at both nodes: nr_passages of the segment.";
+			attribute<uint32>      nr_passages_nonstop  := nr_passages - nr_passages_stopping;
+			attribute<string>      agency_list          := asList(Agencies/label[SkippedStops/StretchAgencies/Agency_rel], ',', SkippedStops/StretchAgencies/Stretch_rel);
+			attribute<string>      agency               := Agencies/label[Agency_rel];
+			attribute<uint32>      nr_flex              := sum_uint32(SkippedStops/StretchLinks/IsFlex, SkippedStops/StretchLinks/Stretch_rel);
+			attribute<float32>     flex_share           := float32(nr_flex) / float32(nr_passages);
+			attribute<string>      flex_class           := FlexClasses/label[FlexClass_rel];
+			attribute<uint32>      nr_in_pt_network     := sum_uint32(SkippedStops/StretchLinks/InPTnet, SkippedStops/StretchLinks/Stretch_rel);
+			attribute<float32>     length_km            := Segments/length_km[org_rel];
+			attribute<string>      geometry_source      := Segments/geometry_source[org_rel];
+		}
+	}
+
+	// THE EXPORT: per layer a file FileStem_<layer>.<ExportFormat>, with the attributes as text and number. A unit writes only the
+	// attributes it has itself, so they are listed here again.
+	container Export
+	{
+		parameter<string> GDAL_LayerCreationOptions := ExportFormat == 'csv' ? 'GEOMETRY=AS_WKT' : ExportFormat == 'parquet' ? 'COMPRESSION=ZSTD' : '';
+
+		unit<uint32> Trips := Tables/TripsInWindow, StorageName = "=FileStem + '_trips.' + ExportFormat", StorageType = "gdalwrite.vect"
+		{
+			attribute<rdc>     geometry (arc) := Tables/TripsInWindow/geometry;
+			attribute<string>  trip_id        := Tables/TripsInWindow/trip_id;
+			attribute<string>  service_day    := Tables/TripsInWindow/service_day;
+			attribute<uint32>  service_date   := Tables/TripsInWindow/service_date;
+			attribute<string>  departure      := Tables/TripsInWindow/departure;
+			attribute<string>  arrival        := Tables/TripsInWindow/arrival;
+			attribute<float32> duration_min   := Tables/TripsInWindow/duration_min;
+			attribute<string>  line           := Tables/TripsInWindow/line;
+			attribute<string>  line_name      := Tables/TripsInWindow/line_name;
+			attribute<string>  agency         := Tables/TripsInWindow/agency;
+			attribute<string>  mode           := Tables/TripsInWindow/mode;
+			attribute<bool>    is_flex        := Tables/TripsInWindow/is_flex;
+			attribute<bool>    in_pt_network  := Tables/TripsInWindow/in_pt_network;
+			attribute<bool>    has_shape      := Tables/TripsInWindow/has_shape;
+			attribute<uint32>  nr_stops       := Tables/TripsInWindow/nr_stops;
+			attribute<string>  first_stop     := Tables/TripsInWindow/first_stop;
+			attribute<string>  last_stop      := Tables/TripsInWindow/last_stop;
+			attribute<string>  headsign       := Tables/TripsInWindow/headsign;
+			attribute<string>  direction_id   := Tables/TripsInWindow/direction_id;
+			attribute<float32> length_km      := Tables/TripsInWindow/length_km;
+			attribute<uint32>  route_variant  := uint32(Tables/TripsInWindow/RouteVariant_rel);
+		}
+		unit<uint32> RouteVariants := Tables/RouteVariants, StorageName = "=FileStem + '_route_variants.' + ExportFormat", StorageType = "gdalwrite.vect"
+		{
+			attribute<rdc>     geometry    (arc) := Tables/RouteVariants/geometry;
+			attribute<uint32>  route_variant     := uint32(id(.));
+			attribute<string>  line              := Tables/RouteVariants/line;
+			attribute<string>  line_name         := Tables/RouteVariants/line_name;
+			attribute<string>  agency            := Tables/RouteVariants/agency;
+			attribute<string>  mode              := Tables/RouteVariants/mode;
+			attribute<bool>    is_flex           := Tables/RouteVariants/is_flex;
+			attribute<uint32>  nr_trips          := Tables/RouteVariants/nr_trips;
+			attribute<float32> trips_per_hour    := Tables/RouteVariants/trips_per_hour;
+			attribute<uint32>  nr_in_pt_network  := Tables/RouteVariants/nr_in_pt_network;
+			attribute<string>  first_departure   := Tables/RouteVariants/first_departure;
+			attribute<string>  last_departure    := Tables/RouteVariants/last_departure;
+			attribute<float32> mean_duration_min := Tables/RouteVariants/mean_duration_min;
+			attribute<uint32>  nr_stops          := Tables/RouteVariants/nr_stops;
+			attribute<string>  first_stop        := Tables/RouteVariants/first_stop;
+			attribute<string>  last_stop         := Tables/RouteVariants/last_stop;
+			attribute<string>  geometry_source   := Tables/RouteVariants/geometry_source;
+			attribute<float32> length_km         := Tables/RouteVariants/length_km;
+		}
+		unit<uint32> StopNodes := Tables/StopNodes, StorageName = "=FileStem + '_stop_nodes.' + ExportFormat", StorageType = "gdalwrite.vect"
+		{
+			attribute<rdc>     geometry            := Tables/StopNodes/geometry;
+			attribute<uint32>  node                := uint32(id(.));
+			attribute<string>  node_name           := Tables/StopNodes/node_name;
+			attribute<uint32>  nr_stops            := Tables/StopNodes/nr_stops;
+			attribute<uint32>  nr_departures       := Tables/StopNodes/nr_departures;
+			attribute<float32> departures_per_hour := Tables/StopNodes/departures_per_hour;
+			attribute<string>  modes               := Tables/StopNodes/modes;
+			attribute<uint32>  nr_lines            := Tables/StopNodes/nr_lines;
+		}
+		unit<uint32> Segments := Tables/Segments, StorageName = "=FileStem + '_segments.' + ExportFormat", StorageType = "gdalwrite.vect"
+		{
+			attribute<rdc>     geometry      (arc) := Tables/Segments/geometry;
+			attribute<uint32>  from_node           := Tables/Segments/from_node;
+			attribute<uint32>  to_node             := Tables/Segments/to_node;
+			attribute<string>  from_name           := Tables/Segments/from_name;
+			attribute<string>  to_name             := Tables/Segments/to_name;
+			attribute<string>  mode                := Tables/Segments/mode;
+			attribute<uint32>  nr_passages         := Tables/Segments/nr_passages;
+			attribute<float32> passages_per_hour   := Tables/Segments/passages_per_hour;
+			attribute<uint32>  nr_forward          := Tables/Segments/nr_forward;
+			attribute<uint32>  nr_backward         := Tables/Segments/nr_backward;
+			attribute<uint32>  nr_lines            := Tables/Segments/nr_lines;
+			attribute<string>  line_list           := Tables/Segments/line_list;
+			attribute<string>  agency_list         := Tables/Segments/agency_list;
+			attribute<string>  agency              := Tables/Segments/agency;
+			attribute<uint32>  nr_flex             := Tables/Segments/nr_flex;
+			attribute<float32> flex_share          := Tables/Segments/flex_share;
+			attribute<string>  flex_class          := Tables/Segments/flex_class;
+			attribute<uint32>  nr_in_pt_network    := Tables/Segments/nr_in_pt_network;
+			attribute<float32> min_traveltime_min  := Tables/Segments/min_traveltime_min;
+			attribute<float32> mean_traveltime_min := Tables/Segments/mean_traveltime_min;
+			attribute<string>  first_departure     := Tables/Segments/first_departure;
+			attribute<string>  last_departure      := Tables/Segments/last_departure;
+			attribute<float32> length_km           := Tables/Segments/length_km;
+			attribute<string>  geometry_source     := Tables/Segments/geometry_source;
+		}
+		unit<uint32> Stretches := Tables/Stretches, StorageName = "=FileStem + '_stretches.' + ExportFormat", StorageType = "gdalwrite.vect"
+		{
+			attribute<rdc>     geometry       (arc) := Tables/Stretches/geometry;
+			attribute<uint32>  from_node            := Tables/Stretches/from_node;
+			attribute<uint32>  to_node              := Tables/Stretches/to_node;
+			attribute<string>  from_name            := Tables/Stretches/from_name;
+			attribute<string>  to_name              := Tables/Stretches/to_name;
+			attribute<string>  mode                 := Tables/Stretches/mode;
+			attribute<uint32>  nr_lines             := Tables/Stretches/nr_lines;
+			attribute<uint32>  nr_lines_stopping    := Tables/Stretches/nr_lines_stopping;
+			attribute<uint32>  nr_lines_nonstop     := Tables/Stretches/nr_lines_nonstop;
+			attribute<string>  line_list            := Tables/Stretches/line_list;
+			attribute<uint32>  nr_passages          := Tables/Stretches/nr_passages;
+			attribute<float32> passages_per_hour    := Tables/Stretches/passages_per_hour;
+			attribute<uint32>  nr_passages_stopping := Tables/Stretches/nr_passages_stopping;
+			attribute<uint32>  nr_passages_nonstop  := Tables/Stretches/nr_passages_nonstop;
+			attribute<string>  agency_list          := Tables/Stretches/agency_list;
+			attribute<string>  agency               := Tables/Stretches/agency;
+			attribute<uint32>  nr_flex              := Tables/Stretches/nr_flex;
+			attribute<float32> flex_share           := Tables/Stretches/flex_share;
+			attribute<string>  flex_class           := Tables/Stretches/flex_class;
+			attribute<uint32>  nr_in_pt_network     := Tables/Stretches/nr_in_pt_network;
+			attribute<float32> length_km            := Tables/Stretches/length_km;
+			attribute<string>  geometry_source      := Tables/Stretches/geometry_source;
+		}
+	}
+
+	// THE REPORT, in the same request as the export (Generate).
+	parameter<bool>    CheckTrips           := sum(Tables/RouteVariants/nr_trips) == #Tables/TripsInWindow, Descr = "Is the number of trips equal to the sum of nr_trips over the route variants?";
+	parameter<bool>    CheckSegments        := sum(Tables/Segments/nr_passages) + Impl/NrWithinNode + Impl/NrWithoutMode == #Impl/VLinks, Descr = "Is the number of links in the window equal to the sum of nr_passages over the segments plus the links within a node and the links without a mode?";
+	parameter<bool>    CheckStretches       := all(IsDefined(Impl/SkippedStops/StretchLinks/Stretch_rel))
+	                                           && all(Tables/Stretches/nr_passages_stopping == Tables/Segments/nr_passages[Tables/Stretches/org_rel])
+	                                           && all(Tables/Stretches/nr_lines_stopping == Tables/Segments/nr_lines[Tables/Stretches/org_rel])
+	,	Descr = "Does every passage of a segment that skips stops end up on stretches after the rounds of Impl/SkippedStops, and does each stretch keep the passages and lines of its own segment as stopping ones?";
+	parameter<string>  Report               :=
+		'public transport network in the window ' + WindowBegin + '-' + WindowEnd + ' on ' + ExportDay + ' (' + Impl/FeedReport + ')'
+		+ '\ndays: ' + Impl/DaysReport
+		+ '\ntrips: ' + string(#Tables/TripsInWindow) + ' (' + asList(Impl/Days/label + ' ' + string(pcount(Tables/TripsInWindow/Day_rel)), ', ') + '), of which ' + string(sum_uint32(not(Tables/TripsInWindow/has_shape))) + ' without a shape, ' + string(sum_uint32(Tables/TripsInWindow/is_flex)) + ' flex, '
+			+ string(sum_uint32(not(Tables/TripsInWindow/in_pt_network))) + ' not in the public transport network of the model, of which '
+			+ string(sum_uint32(not(MakeDefined(Impl/RouteInPTnet[Tables/TripsInWindow/Route_rel], false)))) + ' with a line outside the R and L networks (agency, train without an NS ticket, or flex without IncludeFlex) and the rest thinned flex options'
+		+ '\nroute variants: ' + string(#Tables/RouteVariants) + ', of which ' + string(#Impl/RV_Shape) + ' per shape and ' + string(#Impl/RV_Stops) + ' per stop pattern'
+		+ '\nstop nodes: ' + string(#Tables/StopNodes) + ' (cluster distance ' + string(StopClusterDistance) + ' m); ' + string(sum_uint32(RawStops/IsWithoutPoint)) + ' stops of the feed with a latitude or longitude of 0 have the point of their parent_station (LoadFeeds/RawStops)'
+		+ '\nsegments: ' + string(#Tables/Segments) + (SegmentsUndirected ? ' undirected' : ' directed') + ', ' + string(sum_uint32(Impl/SegGeom/IsCuttable)) + ' along the shape, '
+			+ string(sum_uint32(Impl/SegGeom/HasShape && !Impl/SegGeom/IsCuttable)) + ' straight with a shape (a stop farther than ' + string(MaxDistanceStopShape) + ' m from the shape, or B not after A), '
+			+ string(sum_uint32(!Impl/SegGeom/HasShape)) + ' straight without a shape'
+		+ '\nstretches: ' + string(#Tables/Stretches) + ', of which ' + string(sum_uint32(Tables/Stretches/nr_lines_nonstop > 0)) + ' with lines that run over them without stopping; '
+			+ string(sum_uint32(Impl/SkippedStops/SkipsStops)) + ' segments skip stops ('
+			+ asList(Classes/ModeClasses/name[Impl/SkippedStops/SkippingModes/org_rel] + ' ' + string(Impl/SkippedStops/NrSkipping[Impl/SkippedStops/SkippingModes/org_rel]), ', ')
+			+ ') and count on the stretches of a trip that does call at those stops (length within ' + string(ChainLengthTolerance * 100f) + '% + ' + string(ChainLengthMargin) + ' m, '
+			+ 'stops within ' + string(SkippedStopDistance) + ' m of the line of the segment)'
+		+ '\nlinks in the window: ' + string(#Impl/VLinks) + ', of which ' + string(Impl/NrWithinNode) + ' within a node and ' + string(Impl/NrWithoutMode) + ' without a mode'
+		+ '\nchecks: ' + (CheckTrips ? 'PASS' : 'FAIL') + ' trips = sum of nr_trips of the route variants; '
+			+ (CheckSegments ? 'PASS' : 'FAIL') + ' links in the window = sum of nr_passages + within a node + without a mode; '
+			+ (CheckStretches ? 'PASS' : 'FAIL') + ' every passage of a segment that skips stops lies on stretches, and every stretch keeps the passages and lines of its own segment'
+		+ '\n'
+	,	StorageName = "=FileStem + '_report.txt'", StorageType = "str", Descr = "The report of the export, with the window, the days, the counts of trips, route variants, stop nodes, segments, stretches and links, and the three checks, written to FileStem_report.txt.";
+
+	parameter<string>  Generate             := 'Ready', ExplicitSuppliers = "Export/Trips;Export/RouteVariants;Export/StopNodes;Export/Segments;Export/Stretches;Report"
+	,	Descr = "Writes the five layers in ExportFormat and the report, in one request.";
+}

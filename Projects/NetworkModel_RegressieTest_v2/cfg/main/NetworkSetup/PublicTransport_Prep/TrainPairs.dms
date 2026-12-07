@@ -1,0 +1,24 @@
+container TrainPairs : using = "impl"
+, Descr = "The transfers between two specific trains of the GTFS feed (ModelParameters/Advanced/TrainPairTransfers) as pairs of an alighting event (uq_c_ToTime_Stop) and a boarding event (uq_c_FromTime_Stop) of the rides, with whether the feed allows or forbids the transfer; where it does both for one pair of events, it allows it."
+{
+	unit<uint64> c_Exit_Reboard := combine_unit_uint64(uq_c_ToTime_Stop, uq_c_FromTime_Stop), Descr = "An alighting event and a boarding event of the rides: the key of a transfer between them.";
+	unit<uint32> MomentPairs    := /SourceData/Infrastructure/GTFS/TrainPairTransfers/MomentPairs;
+
+	attribute<uq_c_ToTime_Stop>   Exit_rel    (MomentPairs) := rlookup(MomentPairs/c_Exit_rel, uq_c_ToTime_Stop/values);
+	attribute<uq_c_FromTime_Stop> Reboard_rel (MomentPairs) := rlookup(MomentPairs/c_Reboard_rel, uq_c_FromTime_Stop/values);
+
+	unit<uint32> InNetwork := select_with_org_rel(IsDefined(Exit_rel) && IsDefined(Reboard_rel))
+	, Descr = "The pairs of moments where a ride alights and a ride boards."
+	{
+		attribute<c_Exit_Reboard> Key            := combine_data(c_Exit_Reboard, Exit_rel[org_rel], Reboard_rel[org_rel]);
+		attribute<bool>           IsConnection   := MomentPairs/IsConnection[org_rel];
+		attribute<bool>           IsNoConnection := MomentPairs/IsNoConnection[org_rel];
+	}
+
+	unit<uint32> EventPairs := unique_uint32(InNetwork/Key)
+	, Descr = "The distinct pairs of an alighting and a boarding event between specific trains."
+	{
+		attribute<bool> IsConnection   := any(InNetwork/IsConnection, rlookup(InNetwork/Key, values));
+		attribute<bool> IsNoConnection := !IsConnection && any(InNetwork/IsNoConnection, rlookup(InNetwork/Key, values));
+	}
+}

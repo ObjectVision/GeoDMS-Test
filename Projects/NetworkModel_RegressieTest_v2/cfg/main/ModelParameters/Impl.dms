@@ -1,0 +1,279 @@
+container Impl : using = "classifications"
+,	Descr = "What follows from the settings and is not set by hand: the effective dates and years, the selections of this run, and the tags, signatures, folders and file names of the caches and the output."
+{
+	// 1. FROM THE ANALYSIS MOMENT: the dates and years of the sources and of the fares.
+	parameter<string>   GTFS_file_date                       := rjoin(AnalysisMoment, AnalysisMomentPresets/name, AnalysisMomentPresets/GTFS_file_date), Descr = "The GTFS feed of the analysis moment, from AnalysisMomentPresets; it must cover the service days D-1, D and D+1 of Analysis_date (LoadFeeds/ServiceDays).", IntegrityCheck = "strlen(this) == 8";
+	parameter<string>   TrainPairTransfers_FeedDate          := uint32(GTFS_file_date) >= uint32(TrainPairTransfers_file_date) ? GTFS_file_date : TrainPairTransfers_file_date, Descr = "The feed whose transfers.csv gives the transfers between specific trains: that of the analysis moment, or TrainPairTransfers_file_date for an older feed.";
+	parameter<bool>     TrainPairTransfers_ByNumber          := TrainPairTransfers_FeedDate != GTFS_file_date, Descr = "Are the transfers between specific trains matched on NS station and train numbers, because the feed of the analysis moment is older than TrainPairTransfers_file_date?";
+	parameter<string>   Analysis_date                        := AnalysisDay != '' ? AnalysisDay : rjoin(AnalysisMoment, AnalysisMomentPresets/name, AnalysisMomentPresets/Analysis_date), Descr = "The day of the public transport analysis: ModelParameters/AnalysisDay, or the analysis day of AnalysisMoment in AnalysisMomentPresets; the network holds the service days D-1, D and D+1 on one time axis.", IntegrityCheck = "strlen(this) == 8";
+	parameter<string>   BAG_date                             := rjoin(lowercase(AnalysisMoment), lowercase(AnalysisMomentPresets/name), AnalysisMomentPresets/BAG_date), Descr = "The date of the BAG of AnalysisMoment (yyyymmdd), for the origin sets that read the BAG directly (PC4, PC6, BAG_woonpanden); the centroids of the CBS regions use the BAG of 1 January of their own year.", IntegrityCheck = "strlen(this) == 8";
+	parameter<string>   BAG_year                             := substr(BAG_date, 0, 4), Descr = "The year of BAG_date, in the export settings.";
+	parameter<string>   RegioIndelingen_year                 := rjoin(lowercase(AnalysisMoment), lowercase(AnalysisMomentPresets/name), AnalysisMomentPresets/RegioIndelingen_year), Descr = "The year of the CBS map of AnalysisMoment, for the region sets without a year of their own (Buurt, Wijk, Gemeente, COROP, Provincie).";
+	parameter<string>   FareTable_year                       := substr(GTFS_file_date, 0, 4), Descr = "The fare year: the year of GTFS_file_date, so that the agency labels of the fare table match the loaded feed.";
+	parameter<string>   PriceMethod_effective                := value(FareTable_year, uint32) < 2023 ? 'DOVA' : Advanced/PriceMethod, Descr = "The fare method used: Advanced/PriceMethod, but always DOVA before 2023, because the detailed fare tables exist for 2023 to 2026 only.";
+	parameter<string>   NS_FareClass                         := rjoin(/ModelParameters/PartOfDay, PartsOfDay/name, PartsOfDay/NS_OffPeak) ? Advanced/NS_TariffChoice : 'Price_FullFare', Descr = "The NS fare class used, in the NS price and the signature of the chain cache: Advanced/NS_TariffChoice in a part of the day in the off-peak hours of NS, the full fare in the peak hours (PartsOfDay/NS_OffPeak), so that a run in the morning peak always reads the chain cache with the full fare.";
+	parameter<string>   DOVA_year                            := value(FareTable_year, uint32) < Advanced/FareData_FirstYear ? string(Advanced/FareData_FirstYear) : (value(FareTable_year, uint32) > Advanced/FareData_LastYear ? string(Advanced/FareData_LastYear) : FareTable_year), Descr = "The year column in the DOVA overview, the fare year within Advanced/FareData_FirstYear to FareData_LastYear.";
+	parameter<string>   NS_prices_year                       := value(FareTable_year, uint32) < Advanced/FareData_FirstYear ? string(Advanced/FareData_FirstYear) : (value(FareTable_year, uint32) > Advanced/FareData_LastYear ? string(Advanced/FareData_LastYear) : FareTable_year), Descr = "The year of the NS fares (data/Tarieven_NS), the fare year within Advanced/FareData_FirstYear to FareData_LastYear.";
+	parameter<string>   NS_TariffNetwork_year                := value(NS_prices_year, uint32) >= 2016 ? '2016' : '2013', Descr = "The year of the NS tariff network that goes with NS_prices_year: 2013 with the shared tariff points, 2016 without them.";
+	parameter<string>   ConcessionArea_year                  := value(FareTable_year, uint32) < 2020 ? 'Y2020' : 'Y'+FareTable_year, Descr = "The year of the concession areas: the fare year, or 2020 for earlier fare years, because the concession shapes exist for 2020 to 2026 only.";
+	parameter<uint32>   OVFiets_Tariff_year                  := max(/ModelParameters/OVFiets_Tariffs/Year <= value(FareTable_year, uint32) ? /ModelParameters/OVFiets_Tariffs/Year : first(/ModelParameters/OVFiets_Tariffs/Year)), Descr = "The year of the OV-fiets tariff in ModelParameters/OVFiets_Tariffs: the latest year of the table up to the fare year, or the first year of the table for an earlier fare year.";
+	parameter<string>   OVFiets_year                         := rjoin(/ModelParameters/AnalysisMoment, AnalysisMomentPresets/name, AnalysisMomentPresets/OVFiets_year), Descr = "The year of the OV-fiets locations of the analysis moment.";
+	parameter<string>   OVFiets_File                         := rjoin(OVFiets_year, OVFiets_Locations/year, OVFiets_Locations/file), Descr = "The file of the OV-fiets locations of the analysis moment (SourceData/Infrastructure/OV_Fiets_Stations).";
+
+	// 2. THE COMPONENT AND THE SELECTIONS OF THIS RUN. A GeoDmsRun step of batch/UpdateAll.cmd calculates one component of the variant, or
+	// merges them; the step sets the component in the environment variable GEODMS_Overridable_RunComponent (ConfigSettings/Overridable).
+	// The settings that batch/UpdateAll.cmd gives per call (-variant <name>, -set <name> <value>) come the same way, each in the environment
+	// variable GEODMS_Overridable_<name> of every step of the call.
+	container Given
+	: Descr = "The merge variant and the settings that batch/UpdateAll.cmd gives per call (-variant, -set), from ConfigSettings/Overridable; each is empty when the call gives none, and ModelParameters then uses its own value."
+	{
+		parameter<string> NotGiven        := 'ModelParameters', Descr = "The default of these settings in ConfigSettings/Overridable, which means that the call gives none.";
+		parameter<string> Variant         := expand(., '%Variant%')         == NotGiven ? '' : expand(., '%Variant%');
+		parameter<string> AnalysisMoment  := expand(., '%AnalysisMoment%')  == NotGiven ? '' : expand(., '%AnalysisMoment%');
+		parameter<string> PartOfDay       := expand(., '%PartOfDay%')       == NotGiven ? '' : expand(., '%PartOfDay%');
+		parameter<string> Orgset          := expand(., '%Orgset%')          == NotGiven ? '' : expand(., '%Orgset%');
+		parameter<string> Destset         := expand(., '%Destset%')         == NotGiven ? '' : expand(., '%Destset%');
+		parameter<string> OutputLabel     := expand(., '%OutputLabel%')     == NotGiven ? '' : expand(., '%OutputLabel%');
+		parameter<string> NS_TariffChoice := expand(., '%NS_TariffChoice%') == NotGiven ? '' : expand(., '%NS_TariffChoice%');
+		parameter<string> MergeCriteria   := expand(., '%MergeCriteria%')   == NotGiven ? '' : expand(., '%MergeCriteria%');
+		parameter<string> List            := (Variant != '' ? ' -variant ' + Variant : '') + (AnalysisMoment != '' ? ' -set AnalysisMoment ' + AnalysisMoment : '') + (PartOfDay != '' ? ' -set PartOfDay ' + PartOfDay : '')
+		                                     + (Orgset != '' ? ' -set Orgset ' + Orgset : '') + (Destset != '' ? ' -set Destset ' + Destset : '') + (OutputLabel != '' ? ' -set OutputLabel ' + OutputLabel : '')
+		                                     + (NS_TariffChoice != '' ? ' -set NS_TariffChoice ' + NS_TariffChoice : '') + (MergeCriteria != '' ? ' -set MergeCriteria ' + MergeCriteria : '')
+		, Descr = "The given settings as the options of batch/UpdateAll.cmd, for ChecksBeforeRunning/Check_Given; empty when none is given.";
+	}
+	parameter<bool>          HasVariant                      := Given/Variant != '', Descr = "Does this call make a merge variant of ModelParameters/MergeVariants (batch/UpdateAll.cmd -variant)? Then its row sets the components, MergeCriteria and MergeRunNr.";
+	parameter<MergeVariants> Variant_rel                     := rlookup(lowercase(Given/Variant), lowercase(MergeVariants/name)), Descr = "The row of the merge variant in MergeVariants; undefined without a variant or for an unknown name.";
+	parameter<bool>          Variant_Known                   := IsDefined(Variant_rel), Descr = "Is the given merge variant a row of MergeVariants?";
+	parameter<string>        Variant_Components              := ',' + lowercase(replace(MakeDefined(MergeVariants/Components[Variant_rel], ''), ' ', '')) + ',', Descr = "The components of the merge variant in lower case, with a comma before and after each, so that a component is in it when ,<name>, is.";
+	parameter<string>        Variant_MergeCriteria           := MakeDefined(MergeVariants/MergeCriteria[Variant_rel], ''), Descr = "The criteria of the merge variant (MergeVariants/MergeCriteria).";
+	parameter<uint32>        Variant_MergeRunNr              := MakeDefined(MergeVariants/MergeRunNr[Variant_rel], 0), Descr = "The number of the merge variant in the name of its output folder (MergeVariants/MergeRunNr).";
+	unit<uint8>         VariantComponents                    := select_with_attr_by_cond(Classifications/Components, Classifications/Components/Selected)
+	, Descr = "The components of the variant (Classifications/Components/Selected), in the order of Classifications/Components, in which batch/UpdateAll.cmd calculates them (ChecksBeforeRunning/Components).";
+	parameter<string>   RunComponent                         := expand(., '%RunComponent%'), Descr = "The component of this GeoDmsRun step as batch/UpdateAll.cmd sets it (ConfigSettings/Overridable/RunComponent): a name from Classifications/Components, 'Merged', or 'gui' outside UpdateAll.";
+	parameter<string>   ComponentName                        := RunComponent == 'gui' ? /ModelParameters/GuiComponent : RunComponent, Descr = "The component of this run: WW, CC, Car, <pre-transport>_PT_<post-transport> such as W_PT_W, or 'Merged' for the merge of the variant; RunComponent, or in GeoDmsGui ModelParameters/GuiComponent.", IntegrityCheck = "this == 'Merged' || IsDefined(rlookup(this, Classifications/Components/name))";
+	parameter<bool>     IsMerged                             := ComponentName == 'Merged', Descr = "Does this run merge the components of the variant?";
+	parameter<bool>     WithPT                               := !IsMerged && rjoin(ComponentName, Classifications/Components/name, Classifications/Components/WithPT), Descr = "Do the public transport chains take part in this run (Classifications/Components/WithPT)? Not for a direct trip and not when merging.";
+	// A direct trip and the merge have no pre- or post-transport, but the selections of the types below must not be empty: they get walking.
+	parameter<string>   Component_PreTransport               := MakeDefined(rjoin(ComponentName, Classifications/Components/name, Classifications/Components/PreTransport), 'Org2Stops_Walking'), Descr = "The name of the pre-transport type of the component (Classifications/Components/PreTransport); not used for a direct trip or the merge.";
+	parameter<string>   Component_PostTransport              := MakeDefined(rjoin(ComponentName, Classifications/Components/name, Classifications/Components/PostTransport), 'Stops2Dest_Walking'), Descr = "The name of the post-transport type of the component (Classifications/Components/PostTransport); not used for a direct trip or the merge.";
+	
+	unit<uint8> PT_PreTransport_Types := select_with_org_rel(TimeInvariantTypes/name == Component_PreTransport)
+	, Descr = "The pre-transport type of this run, from its component."
+	{
+		attribute<TimeInvariantTypes> TimeInvariantTypes_rel := org_rel;
+		attribute<string> name        := TimeInvariantTypes/name[TimeInvariantTypes_rel];
+		attribute<min_f>  MaxTime     := TimeInvariantTypes/MaxTime[TimeInvariantTypes_rel];
+		attribute<string> ExportName  := TimeInvariantTypes/Code[TimeInvariantTypes_rel], Descr = "The code of the type in ModeUsed (TimeInvariantTypes/Code).";
+	}
+
+	unit<uint8> PT_PostTransport_Types := select_with_org_rel(TimeInvariantTypes/name == Component_PostTransport)
+	, Descr = "The post-transport type of this run, from its component."
+	{
+		attribute<TimeInvariantTypes> TimeInvariantTypes_rel := org_rel;
+		attribute<string> name        := TimeInvariantTypes/name[TimeInvariantTypes_rel];
+		attribute<min_f>  MaxTime     := TimeInvariantTypes/MaxTime[TimeInvariantTypes_rel];
+		attribute<string> ExportName  := TimeInvariantTypes/Code[TimeInvariantTypes_rel], Descr = "The code of the type in ModeUsed (TimeInvariantTypes/Code).";
+	}
+
+	// Direct trips are components of their own (WW, CC, Car): the final selection of such a component per departure moment takes its
+	// direct trips (NetworkSetup/PublicTransport_Prep/Direct_OD, or with CarTimeDependent the car cache of the moment), and a public
+	// transport component has none, so that for it all three switches are FALSE. When merging they follow from the components of the variant.
+	parameter<bool>     AllowDirectWalking                   := Impl/IsMerged ? any(Classifications/Components/Selected && Classifications/Components/DirectWalking) : rjoin(Impl/ComponentName, Classifications/Components/name, Classifications/Components/DirectWalking), Descr = "Is the component of this run the direct walking trip WW (Classifications/Components/DirectWalking)? When merging: is WW in the variant?";
+	parameter<bool>     AllowDirectCycling                   := Impl/IsMerged ? any(Classifications/Components/Selected && Classifications/Components/DirectCycling) : rjoin(Impl/ComponentName, Classifications/Components/name, Classifications/Components/DirectCycling), Descr = "Is the component of this run the direct cycling trip CC (Classifications/Components/DirectCycling)? When merging: is CC in the variant?";
+	parameter<bool>     AllowDirectCar                       := Impl/IsMerged ? any(Classifications/Components/Selected && Classifications/Components/DirectCar) : rjoin(Impl/ComponentName, Classifications/Components/name, Classifications/Components/DirectCar), Descr = "Is the component of this run the direct car trip Car (Classifications/Components/DirectCar)? When merging: is Car in the variant?";
+	unit<uint8>         DirectModes_Selected                 := select_with_attr_by_cond(Classifications/DirectModes, Classifications/DirectModes/Allowed), Descr = "The direct mode of this run: one for a direct component, none for a public transport component; when merging those of the variant.";
+	parameter<string>   Direct_str                           := asList(DirectModes_Selected/abbrev + DirectModes_Selected/abbrev, ','), Descr = "The direct mode of this run as it appears in the signature: WW, CC or AA, empty for a public transport component; when merging those of the variant, in the order of Classifications/DirectModes.",	IntegrityCheck = "IsMerged || #DirectModes_Selected == (WithPT ? 0 : 1)";
+	parameter<bool>     UsesCycling                          := AllowDirectCycling || (WithPT && (IsDefined(strpos(Component_PreTransport, 'Cycling')) || IsDefined(strpos(Component_PostTransport, 'Cycling')))), Descr = "Does a cycling leg or the direct cycling trip take part? Then the output signature names the cycling network.";
+	parameter<string>   Car_CongestionMoment_ForDirect       := UseTomTomNetworkForCars ? PartOfDay : 'MaxSpeed', Descr = "The congestion moment of the direct car trip: with TomTom the one of PartOfDay, with the same name ('Morning', 'Afternoon' or 'Evening'), which gives the speed cap and part of the signature of the time-dependent car caches; with OSM 'MaxSpeed'.", IntegrityCheck = "UseTomTomNetworkForCars ? Car_CongestionMoment_ForDirect != 'MaxSpeed' : Car_CongestionMoment_ForDirect == 'MaxSpeed'";
+	parameter<bool>     CarTimeDependent                     := UseTomTomNetworkForCars, Descr = "Does the direct car trip use time-dependent link times, with a car cache per departure moment in which every road section has the TomTom speed of the moment the trip enters it?", IntegrityCheck = "!this || UseTomTomNetworkForCars";
+	parameter<km>       CarFrontMaxDistance                  := value(MaxCarTime / 1[min_f] * (Advanced/CarFrontMaxSpeed / 60[km_hr]), km), Descr = "The bound on the first criterium of the distance-first search, which the engine requires: the distance reachable at Advanced/CarFrontMaxSpeed in MaxCarTime, so that it cuts off nothing.";
+	parameter<bool>     PriceExportsAndIntegrityChecksNeeded := IsDefined(strpos(lowercase(MinimiseCriteria), 'price')) || Export_PriceInformation, Descr = "Does the run need prices, for the criteria or the export, and so the price checks?";
+	parameter<uint32>   BlocksPerPortion                     := IsMerged ? Advanced/MergeBlocksPerPortion : rjoin(ComponentName, Classifications/Components/name, Classifications/Components/BlocksPerPortion), Descr = "Origin blocks per GeoDmsRun in the output step of this run (Classifications/Components/BlocksPerPortion); Advanced/MergeBlocksPerPortion when merging.";
+	// Origin blocks in parts (Advanced/MaxMemoryPerProcess_GB): the estimated peak of a block scales the measured peak above the fixed
+	// load with the origins per block and the destinations; a component whose estimate is above MaxMemoryPerProcess_GB calculates every block
+	// in OrgBlockParts parts (PublicTransport/PerPart). The merge and an OD pair use one part.
+	parameter<float32>  OutputPeak_Estimate_GB               := Advanced/OutputPeak_FixedLoad_GB + max_elem(rjoin(ComponentName, Classifications/Components/name, Classifications/Components/OutputPeak_GB) - Advanced/OutputPeak_FixedLoad_GB, 0f) * float32(Advanced/MaxOrgBlockSize) / float32(Advanced/OutputPeak_Reference_BlockSize) * float32(#/NetworkSetup/PublicTransport_Prep/impl/dest) / float32(Advanced/OutputPeak_Reference_Destinations)
+	, Descr = "The estimated peak in GB of a GeoDmsRun of the output step of this component, for one origin block.";
+	parameter<uint8>    OrgBlockParts                        := = IsMerged || IsOD ? '1b' : 'uint8(roundUp(max_elem((OutputPeak_Estimate_GB - Advanced/OutputPeak_FixedLoad_GB) / (Advanced/MaxMemoryPerProcess_GB - Advanced/OutputPeak_FixedLoad_GB), 1f)))'
+	, Descr = "The number of parts in which the output step calculates every origin block: 1, or more when OutputPeak_Estimate_GB is above MaxMemoryPerProcess_GB, so that every part needs at most that much.";
+	parameter<uint32>   OrgPartSize                          := (Advanced/MaxOrgBlockSize + uint32(OrgBlockParts) - 1) / uint32(OrgBlockParts), Descr = "The origins per part of a block: MaxOrgBlockSize divided by OrgBlockParts, rounded up.";
+	unit<uint32>        Orgset_All                           := =/NetworkSetup/PublicTransport_Prep/impl/Org_domain, Descr = "All origins of Orgset, also with an OD pair, for the origin blocks of the whole model (Advanced/MaxOrgBlockSize).";
+	unit<uint32>        Destset_All                          := =/NetworkSetup/PublicTransport_Prep/impl/Dest_domain, Descr = "All destinations of Destset, also with an OD pair, for the origin blocks of the whole model (Advanced/NumberOfOrgBlocks_Target).";
+	parameter<uint32>   NrOrgs_All                           := #Orgset_All;
+	parameter<uint32>   NrDests_All                          := #Destset_All;
+	parameter<bool>     Orgset_FixedYear                   := strcount(lowercase(rjoin(lowercase(/ModelParameters/Orgset), lowercase(Advanced/org_domain_list/label), Advanced/org_domain_list/path)), '/divisions/') > 0, Descr = "Is the origin set a neighbourhood set with a CBS year of its own, read from RegioIndelingen/Divisions, such as Buurt2023 and Buurt2025?";
+	parameter<uint32>   FlexMinInterval_sec                  := uint32(round(convert(Advanced/FlexMinInterval, s_f))), Descr = "Advanced/FlexMinInterval in whole seconds, for the blocks of LoadFeeds/FlexOptions.";
+	parameter<bool>     ThinFlexOptions                      := Advanced/IncludeFlex && FlexMinInterval_sec > 0, Descr = "Are the flex options thinned (LoadFeeds/FlexOptions)? Only when the flex routes take part (Advanced/IncludeFlex) and FlexMinInterval is above 0; at 0 every trip of a flex route stays.";
+	parameter<bool>     FlexHasTimePenalty                   := Advanced/IncludeFlex && Advanced/FlexExtraWaitingTime > 0[min_f], Descr = "Does a flex ride get extra waiting time on its travel time?";
+	parameter<string>   FlexRoutePattern                     := asList(Classifications/FlexRouteTerms/term, '|'), Descr = "Classifications/FlexRouteTerms as one search pattern.";
+	parameter<string>   FlexNearMissPattern                  := asList(Classifications/FlexNearMissTerms/term, '|'), Descr = "Classifications/FlexNearMissTerms as one search pattern.";
+	parameter<string>   FareLinePattern                      := asList(Classifications/FareLineTerms/term, '|'), Descr = "Classifications/FareLineTerms as one search pattern.";
+	parameter<bool>     TripSurchargeHasTimePenalty          := Advanced/IncludeTripSurcharge && max(/SourceData/Infrastructure/OVprijzen/NS/TripSurchargeTrains/ExtraTime) > 0[min_f], Descr = "Does a ride with a trip surcharge get extra travel time?";
+
+	// 3. THE OD PAIR: see group 6 at the top of ModelParameters.
+	parameter<bool>     IsOD                                 := /ModelParameters/OD_Origin != '' && /ModelParameters/OD_Destination != '', Descr = "Does this run calculate one OD pair (OD_Origin and OD_Destination)? Then the origins and destinations are one element each, the caches and output get their own folders (OD_Tag), and the routes keep their links.",	IntegrityCheck = "(/ModelParameters/OD_Origin == '') == (/ModelParameters/OD_Destination == '') && (this || /ModelParameters/OD_DepartureTime == '')";
+	parameter<bool>     IsODMoment                           := IsOD && /ModelParameters/OD_DepartureTime != '', Descr = "Does the OD pair choose one departure moment (OD_DepartureTime)?";
+	parameter<uint32>   OD_Minute                            := IsODMoment ? uint32(substr(/ModelParameters/OD_DepartureTime, 3, 2)) : 0, Descr = "The minute of OD_DepartureTime; the hour must be that of PartOfDay and the minute one of PT_DepartureMinutes_All.",	IntegrityCheck = "!IsODMoment || (uint32(substr(/ModelParameters/OD_DepartureTime, 0, 2)) == rjoin(/ModelParameters/PartOfDay, PartsOfDay/name, PartsOfDay/DepartureHour) && any(PT_DepartureMinutes_All/values == this))";
+	parameter<string>   OD_Tag                               := IsOD ? '_' + /ModelParameters/OD_Origin + '_' + /ModelParameters/OD_Destination : '', Descr = "Suffix _<O>_<D> after IntermediateResults and Output in the folder names of an OD pair; empty for the whole model.",	IntegrityCheck = "strcount(this, ' ') == 0 && strcount(this, '/') == 0 && strcount(this, ':') == 0 && strcount(this, '.') == 0";
+	// The stop blocks of the chain step hold only the stops that the origins reach: always for an OD pair, and with Advanced/PT_Chains_OriginStopsOnly for another run with few origins.
+	parameter<bool>     PT_Chains_OriginStops                := !IsOD && Advanced/PT_Chains_OriginStopsOnly, Descr = "Does the chain step of this run calculate only the chains that board at the stops that the origins reach (Advanced/PT_Chains_OriginStopsOnly)? Not for an OD pair, which always has blocks of the stops of its origin.";
+	parameter<bool>     PT_Chains_VStopBlocks                := IsOD || PT_Chains_OriginStops, Descr = "Do the stop blocks of the chain step hold only the stops where a pre-transport leg of the origins ends (PublicTransport_Prep/impl/OD_VStops): for an OD pair and with PT_Chains_OriginStopsOnly?";
+
+	// 4. DEPARTURE MOMENTS of the run, the congestion times of the car, and the time window of the public transport analysis
+	parameter<bool>     SingleDepartureMoment                := !IsMerged && rjoin(ComponentName, Classifications/Components/name, Classifications/Components/SingleDepartureMoment_Eff), Descr = "Does this run calculate one departure moment, that of the congestion moment (Classifications/Components/SingleDepartureMoment)?";
+	parameter<uint32>   CarTD_SlotSeconds                    := uint32(Advanced/CarTD_SlotDuration / 1[s_f]), Descr = "The duration of a time slot of the TomTom speed profiles in whole seconds (Advanced/CarTD_SlotDuration).";
+	parameter<uint32>   CarTD_SlotsPerDay                    := 86400 / CarTD_SlotSeconds, Descr = "The number of time slots of the TomTom speed profiles in a day.";
+	parameter<uint32>   CongestionMinute                     := rjoin(/ModelParameters/PartOfDay, PartsOfDay/name, PartsOfDay/CongestionMinute), Descr = "The minute of the congestion moment of the part of the day (PartsOfDay), the departure moment of a component with SingleDepartureMoment; it must fall on a time slot of the TomTom speed profiles (Advanced/CarTD_SlotDuration), because between two slots no profile is found and every road would get its time without profile.", IntegrityCheck = "this < 60 && this % (CarTD_SlotSeconds / 60) == 0";
+	parameter<uint32>   SingleDepartureMoment_Minute         := IsODMoment ? OD_Minute : CongestionMinute, Descr = "The minute of the one departure moment of a component with SingleDepartureMoment: CongestionMinute, or for an OD pair with OD_DepartureTime that minute.";
+	parameter<string>   SingleDepartureMoment_Shrt           := (rjoin(/ModelParameters/PartOfDay, PartsOfDay/name, PartsOfDay/DepartureHour) < 10 ? '0' : '') + string(rjoin(/ModelParameters/PartOfDay, PartsOfDay/name, PartsOfDay/DepartureHour)) + 'h' + (SingleDepartureMoment_Minute < 10 ? '0' : '') + string(SingleDepartureMoment_Minute) + 'm', Descr = "The short name of that departure moment, such as 07h30m, which names the file per block of a component with SingleDepartureMoment.";
+	parameter<bool>     TimeInvariant                        := !IsMerged && rjoin(ComponentName, Classifications/Components/name, Classifications/Components/TimeInvariant), Descr = "Does the component of this run not depend on the departure moment (Classifications/Components/TimeInvariant), so that its files carry TimeInvariant_FileMoment instead of a moment?";
+	parameter<string>   TimeInvariant_FileMoment             := 'alle', Descr = "The moment in the file names and counts of a component that does not depend on it, as in tt_alle_<n>of<N>.parquet: the file applies to every departure moment of every part of the day.";
+
+	unit<uint8> PT_DepartureHours : nrofrows = 1
+	, Descr = "The hour of the departure moments of this run: the DepartureHour of PartOfDay in ModelParameters/PartsOfDay."
+	{
+		attribute<uint32> values := const(rjoin(/ModelParameters/PartOfDay, PartsOfDay/name, PartsOfDay/DepartureHour), .);
+	}
+
+	unit<uint8> CongestionTimes := PartsOfDay
+	, Descr = "The congestion moments of PartsOfDay as the TomTom speeds and the speed caps of the car use them: the name, the clock time as hhmm, and the cap."
+	{
+		attribute<string> name     := PartsOfDay/name;
+		attribute<string> Time     := (PartsOfDay/DepartureHour < 10 ? '0' : '') + string(PartsOfDay/DepartureHour) + (PartsOfDay/CongestionMinute < 10 ? '0' : '') + string(PartsOfDay/CongestionMinute);
+		attribute<km_hr>  MaxSpeed := PartsOfDay/Car_MaxSpeed;
+	}
+
+	unit<uint8> PT_DepartureMinutes := range(uint8, 0b, SingleDepartureMoment || IsODMoment ? 1b : uint8(#PT_DepartureMinutes_All))
+	, Descr = "The minutes of the departure moments of this run: all of PT_DepartureMinutes_All, only that of the congestion moment with SingleDepartureMoment, or only OD_DepartureTime for an OD pair."
+	{
+		attribute<uint32> values := IsODMoment ? const(OD_Minute, .) : SingleDepartureMoment ? const(CongestionMinute, .) : PT_DepartureMinutes_All/values[value(id(.), PT_DepartureMinutes_All)];
+	}
+
+	unit<uint32> SampleDay := select_with_attr_by_org_rel(Time, Time/Day = 0)
+	, Descr = "The time steps of one service day."
+	{
+		attribute<bool> ChosenMoments := =asList(HoursMinutes/str,' || ');
+		attribute<Time> Time_rel      := org_rel;
+		unit<uint8>     ChosenHours   := PT_DepartureHours;
+		unit<uint8>     ChosenMinutes := PT_DepartureMinutes;
+		unit<uint8> HoursMinutes   := combine_uint8(ChosenHours, ChosenMinutes)
+		{
+			attribute<uint32> Hours   := ChosenHours/values[first_rel];
+			attribute<uint32> Minutes := ChosenMinutes/values[second_rel];
+			attribute<string> str     := '(hour == '+string(Hours)+' && minute == '+string(Minutes)+' && second == 0)';
+		}
+	}
+
+	unit<uint32> MeasureMoments := select_with_attr_by_cond(SampleDay, SampleDay/ChosenMoments)
+	, Descr = "The departure moments of this run."
+	{
+		attribute<Time>   Moment  := Time_rel;
+		attribute<string> Name    := Time/TemplatableText[Moment];
+		attribute<string> FileTag := TimeInvariant ? const(TimeInvariant_FileMoment, .) : Time/TemplatableTextShrt[Moment], Descr = "The moment in the file names and counts of the output: hhhmmm, or TimeInvariant_FileMoment for a component that does not depend on it.";
+	}
+	parameter<Time>     PT_FirstDepartureMoment              := first(MeasureMoments/Moment), Descr = "Start of the public transport analysis window: the first departure moment, in seconds since 00:00 of Analysis_date.";
+	parameter<Time>     PT_LastArrivalMoment                 := last(MeasureMoments/Moment) + convert(ModelParameters/MaxPTTime, s_f)[Time] + uint32(NOT(Advanced/IncludeWaitingAtHomeInTravelTime)) * Advanced/MaxWaitingTimeAtOrigin, Descr = "End of the public transport analysis window: the last departure moment plus MaxPTTime and the waiting time at home; past 24:00 the window runs on into the next service day.";
+	parameter<min_f>    PT_Max_V_Time                        := max(PT_PreTransport_Types/MaxTime) + Cycling_StartTime + Advanced/Cycling_PreTransport_Penalty + Cycling_ParkingTime_IC_Station, Descr = "The longest pre-transport leg of the component of this run that can still be valid: the maximum time of its pre-transport type plus the start and parking times; it bounds the window of departures per departure moment (PerDepartureMoment_T).";
+	// For the whole model all public transport components share one chain cache per analysis moment and part of the day, in every variant and
+	// in GeoDmsGui, so that batch/UpdateAll.cmd makes it once and a component has the same output folder in every variant. Its window therefore
+	// follows the longest pre-transport over all pre-transport types; the output step bounds the chains of its component itself (PT_Max_V_Time).
+	parameter<min_f>    PT_Chains_Max_V_Time                 := max(Classifications/TimeInvariantTypes/MaxTime[Classifications/PreTransportTypes/TimeInvariantTypes_rel]) + Cycling_StartTime + Advanced/Cycling_PreTransport_Penalty + Cycling_ParkingTime_IC_Station, Descr = "The longest pre-transport leg that can still be valid in any public transport component: the largest maximum time over all pre-transport types (Classifications/PreTransportTypes) plus the start and parking times; it sets the last boarding moment of the chain cache, which all these components share.";
+	parameter<Time>     PT_LastBoardingMoment                := last(MeasureMoments/Moment) + convert(PT_Chains_Max_V_Time, s_f)[Time] + Advanced/MaxWaitingTimeAtOrigin, Descr = "The last boarding moment at which a chain can still be used: the last departure moment plus the longest pre-transport over all pre-transport types (PT_Chains_Max_V_Time) and the waiting time at home; the chain step starts no later chains.";
+	parameter<Time>     PrevServiceDayTailEnd                := 21600[Time], Descr = "The trips of the service day before Analysis_date that run past midnight leave almost all before 06:00; a window starting earlier needs that day complete in the feed.";
+
+	// The departure moments of the part of the day, the same in every run: all minutes of PT_DepartureMinutes_All in the hour of
+	// PartOfDay, or only OD_DepartureTime for an OD pair. The signatures of the chain cache and the car cache follow from them and not from
+	// MeasureMoments, which a component with one departure moment narrows to that moment, so that every run computes the signature of every
+	// component the same (NetworkSetup/GenerateOutput/CompOutput_T). In a run of a public transport component they equal MeasureMoments.
+	parameter<uint32>   PartOfDay_Hour                       := rjoin(/ModelParameters/PartOfDay, PartsOfDay/name, PartsOfDay/DepartureHour), Descr = "The hour of the departure moments of the part of the day.";
+	unit<uint8>         PartOfDay_Moments                    := range(uint8, 0b, IsODMoment ? 1b : uint8(#PT_DepartureMinutes_All))
+	, Descr = "The departure moments of the part of the day, whatever the component of the run: their time-dependent car caches (PublicTransport_Prep/Direct/CarMoments) and the window in the signature of the chain cache."
+	{
+		attribute<uint32> Minute := IsODMoment ? const(OD_Minute, .) : PT_DepartureMinutes_All/values[value(id(.), PT_DepartureMinutes_All)];
+		attribute<Time>   Moment := value(PartOfDay_Hour * 3600 + Minute * 60, Time);
+		attribute<string> Shrt   := Time/TemplatableTextShrt[Moment], Descr = "The moment as hhhmmm, such as 07h00m.";
+	}
+	parameter<Time>     PartOfDay_FirstDepartureMoment       := first(PartOfDay_Moments/Moment), Descr = "PT_FirstDepartureMoment over the departure moments of the part of the day, for the signature of the chain cache.";
+	parameter<Time>     PartOfDay_LastArrivalMoment          := last(PartOfDay_Moments/Moment) + convert(ModelParameters/MaxPTTime, s_f)[Time] + uint32(NOT(Advanced/IncludeWaitingAtHomeInTravelTime)) * Advanced/MaxWaitingTimeAtOrigin, Descr = "PT_LastArrivalMoment over the departure moments of the part of the day, for the signature of the chain cache.";
+	parameter<string>   CarSignatureMoment                   := CarTimeDependent ? 'TD' + first(PartOfDay_Moments/Shrt) : Car_CongestionMoment_ForDirect, Descr = "The car cache whose signature is in the signature of the output of Car: with CarTimeDependent that of the first departure moment, else that of the congestion moment.";
+
+	// 5. REVISIONS: raised by hand with every code change that changes a cache, so that the model no longer reads the old cache.
+	parameter<string>   CarNetwork_Revision                  := '_r5', Descr = "Revision of the car caches, in their signature and readable in their name; raise it with every code change that changes what a car cache holds, such as the TomTom car network or the types of its columns, else the old cache is read.";
+	parameter<string>   PT_Chains_Revision                   := '_r42', Descr = "Revision of the chain construction in the signature of the chain cache; raise it at every code change to the chains, their prices (a rule of the fare tables) or the cache columns, which the signature does not hold.";
+	parameter<string>   Fietsersbond_Revision                := '_r2', Descr = "Revision of the Fietsersbond cycling network in CyclingNetwork_FileTag, and so in the signature of the cycling legs and the output; raise it with every code change that changes the contracted cycling network, else the old caches are read.";
+
+	// 6. TAGS, FOLDERS AND NAMES of the caches and the output, which also make up their signatures
+	parameter<string>   OrgSet_SelectionTag                  := IsOD ? '-' + lowercase(/ModelParameters/OD_Origin) : switch(case(lowercase(Orgset) == 'buurt_enkele_buurt', '-' + lowercase(Orgset_SingleNeighbourhood_Selection)), case(lowercase(Orgset) == 'buurt_enkele_gemeente' || lowercase(Orgset) == 'gemeente_enkele_gemeente', '-' + lowercase(Orgset_SingleMunicipality_Selection)), case(lowercase(Orgset) == 'buurt_enkele_prov', '-' + lowercase(Orgset_SingleProvince_Selection)), case(lowercase(Orgset) == 'wijk_enkele_prov', '-' + lowercase(Orgset_SingleProvince_Selection)), case(lowercase(Orgset) == 'buurt_enkele_corop', '-' + lowercase(Orgset_SingleCorop_Selection)), ''), Descr = "The chosen area of a single-area origin set in the file names, or for an OD pair the origin, so that two selections share no cache or output file.";
+	parameter<string>   DestSet_SelectionTag                 := IsOD ? '-' + lowercase(/ModelParameters/OD_Destination) : switch(case(lowercase(Destset) == 'buurt_enkele_buurt', '-' + lowercase(Destset_SingleNeighbourhood_Selection)), case(lowercase(Destset) == 'buurt_enkele_prov', '-' + lowercase(Destset_SingleProvince_Selection)), case(lowercase(Destset) == 'wijk_enkele_prov', '-' + lowercase(Destset_SingleProvince_Selection)), case(lowercase(Destset) == 'buurt_enkele_corop', '-' + lowercase(Destset_SingleCorop_Selection)), ''), Descr = "The chosen area of a single-area destination set in the file names, or for an OD pair the destination.";
+	parameter<string>   DestSet_DateTag                      := lowercase(Destset) == 'ov_knooppunten' ? '_' + Analysis_date + (GTFS_file_date == Analysis_date ? '' : '_gtfs' + GTFS_file_date) : '', Descr = "Date of the destination set in the file names when it follows from the timetable, as for the public transport nodes.";
+	parameter<string>   OrgSet_string                        := (strcount(Orgset, 'Clustered') > 0
+	                                                            ? lowercase(Orgset) + '_' + lowercase(Advanced/Org_location_scale)
+	                                                            : lowercase(Orgset)) + OrgSet_SelectionTag,	Descr = "The origin set as it appears in file names, with OrgSet_SelectionTag for a single area and the cell size for a clustered set.";
+	parameter<string>   DestSet_string                       := (Advanced/Dests_clustered
+	                                                            ? lowercase(Destset) + '_' + lowercase(Advanced/Dest_location_scale)
+	                                                            : lowercase(Destset)) + DestSet_SelectionTag + DestSet_DateTag, Descr = "The destination set as it appears in file names, with DestSet_SelectionTag and DestSet_DateTag.";
+	parameter<string>   DestSet_string_nodate                := (Advanced/Dests_clustered ? lowercase(Destset) + '_' + lowercase(Advanced/Dest_location_scale) : lowercase(Destset)) + DestSet_SelectionTag, Descr = "The destination set without DestSet_DateTag, in the output signature, which names Analysis_date already.";
+	parameter<string>   OrgSet_PathTag                       := replace(OrgSet_string, 'buurt', 'b'), Descr = "The origin set in the names of caches and files, short for the path length, with b for buurt (b2025); the signatures keep OrgSet_string.";
+	parameter<string>   DestSet_PathTag                      := replace(DestSet_string, 'buurt', 'b'), Descr = "The destination set in the names of caches and files, with b for buurt; the signatures keep DestSet_string.";
+	parameter<string>   OrgSet_NameTag                       := UpperCase(substr(OrgSet_PathTag, 0, 1)) + substr(OrgSet_PathTag, 1, strlen(OrgSet_PathTag)), Descr = "The origin set in the name of a cache of pre-transport connections, with a capital: Legs_B2025toStops_Walking.";
+	parameter<string>   DestSet_NameTag                      := UpperCase(substr(DestSet_PathTag, 0, 1)) + substr(DestSet_PathTag, 1, strlen(DestSet_PathTag)), Descr = "The destination set in the name of a cache of post-transport connections, with a capital: Legs_Stops2B2025_Walking.";
+	parameter<string>   Flex_FileTag                         := not(Advanced/IncludeFlex) ? '_noflex' : (Advanced/FlexMinInterval > 0[min_f] || Advanced/FlexExtraWaitingTime > 0[min_f] || Advanced/FlexCallCosts > 0[Euro] ? '_flex' + string(round(Advanced/FlexMinInterval)) + 'i' + string(round(Advanced/FlexExtraWaitingTime)) + 'w' + string(round(Advanced/FlexCallCosts * 100f)) + 'ct' : ''), Descr = "Part of the signatures of the chain cache and the output: '_noflex' without flex, '_flex<interval>i<waiting time>w<call costs in ct>ct' with the flex parameters.";
+	parameter<string>   FlexDef_SigTag                       := '_flexdef-' + FlexRoutePattern + '-' + asList(Classifications/FlexLineRanges/agency + string(Classifications/FlexLineRanges/first) + '-' + string(Classifications/FlexLineRanges/last), ',') + '-booked' + string(Advanced/FlexBookedStopShare), Descr = "Which routes count as flex: the search terms, the ranges of line numbers and the share of booked stop_times, in the signature of the chain cache, so that a changed flex definition does not read back chains made with the old one.";
+	parameter<string>   TripSurcharge_Flags                  := (Advanced/IsNSInternationalInLnet ? '' : 'I') + (Advanced/IncludeTripSurcharge ? (TripSurchargeHasTimePenalty ? 'w' + string(round(sum(/SourceData/Infrastructure/OVprijzen/NS/TripSurchargeTrains/ExtraTime))) : '') : 'R'), Descr = "The trip surcharge settings as flags, for TripSurcharge_FileTag.";
+	parameter<string>   TripSurcharge_FileTag                := TripSurcharge_Flags == '' ? '' : '_' + TripSurcharge_Flags, Descr = "Part of the signatures of the chain cache and the output: empty with the default (NS International and trip surcharge included, no extra time), else '_' with the deviating flags.";
+	parameter<string>   OVFiets_FileTag                      := OVFiets_year == '2023' ? '' : '_ovf' + OVFiets_year, Descr = "Part of the output signature when the post-transport uses the OV-fiets; empty with the locations of 2023.";
+	parameter<string>   OVFiets_StopsTag                     := '-dist' + string(Advanced/DistanceOVFietsStops) + 'm-st' + string(Advanced/DistanceOVFietsTrainStations) + 'm-rep' + string(#/SourceData/Infrastructure/Infrastructure/OV_Fiets_Repairs), Descr = "The rule for the stops where the OV-fiets starts, in the signature of the output (TimeInvariantTypes/OutputSignatureTag): the distance per stop, the distance per train station and the number of repaired locations.";
+	parameter<string>   ChainPareto_FileTag                  := Advanced/ChainParetoTimeEpsilon > 0f ? '_chainrel' + string(Advanced/ChainParetoTimeEpsilon * 100f) + 'pct' : '', Descr = "Part of the signatures of the chain cache and the output: the relative epsilon on the travel time in percent, empty when it is 0.";
+	parameter<string>   ParetoLegs_Car_FileTag               := Advanced/ParetoLegs_Car ? '_paretoCar' + (Advanced/CarFrontEpsilon > 0f ? 'D-r'+string(Advanced/CarFrontEpsilon * 100f)+'pct' : (Advanced/CarLegDistanceQuantum > 0[km] ? 'q'+string(round(Advanced/CarLegDistanceQuantum * 1000f))+'m' : '')) : '', Descr = "Part of the signatures of the car caches and the output: 'D-r1pct' for distance first with the relative epsilon in percent, or the quantisation in m; empty without ParetoLegs_Car.";
+	parameter<string>   CyclingNetwork_FileTag               := Advanced/CyclingNetwork == 'OSM' ? '' : '_fb' + Fietsersbond_file_date + '-veer' + string(round(Advanced/Fietsersbond_MaxFerryLength / 1[m])) + 'm' + string(round(Advanced/Fietsersbond_FerryExtraTime / 1[min_f])) + 'min' + Fietsersbond_Revision, Descr = "Part of the output signature when a cycling leg or the direct cycling trip takes part; empty with OSM.";
+	parameter<string>   CyclingNetwork_DirTag                := Advanced/CyclingNetwork == 'Fietsersbond' ? '_fb' : '', Descr = "Suffix of the output folder of a component that uses the cycling network: '_fb' with the Fietsersbond, empty with OSM, so that the output of both networks can stand side by side.";
+	// The networks and the origins and destinations in the signatures of the caches and the output: every setting that changes their
+	// content, with its value, also the default, so that a cache or output made with another value is never read as one with the default.
+	parameter<string>   OSMNetwork_Tag                       := '_osm' + /SourceData/Infrastructure/OSM/file_date + /SourceData/Infrastructure/OSM/CacheRevision + '-' + /SourceData/Infrastructure/OSM/Hash/Hex, Descr = "The OSM network cache: the extract, the revision and the hash of its signature, which holds the settings of the network building (SourceData/Infrastructure/OSM/Signature).";
+	Template JunctionPenalties_Tag_T : Descr = "The time penalties at a junction of one network type (Advanced/Junction_Penalties) as a tag for a signature."
+	{
+		parameter<string> NetworkType;
+		///
+		unit<uint8>       Elements : nrofrows = 8
+		{
+			attribute<string> name : ['2Links', '3Links', '4Links', 'gt4Links', '2_lowerSpeedLinks', '3_lowerSpeedLinks', '4_lowerSpeedLinks', 'gt4_lowerSpeedLinks'];
+		}
+		parameter<string> Tag := ='''_jp'' + ' + asList('string(/ModelParameters/Advanced/Junction_Penalties/with_' + Elements/name + '_' + NetworkType + ')', ' + ''-'' + ');
+	}
+	container           JunctionPenalties_Walking            := JunctionPenalties_Tag_T('Walking');
+	container           JunctionPenalties_Cycling            := JunctionPenalties_Tag_T('Cycling');
+	container           JunctionPenalties_Car                := JunctionPenalties_Tag_T('Car');
+	parameter<string>   WalkingNetwork_Tag                   := 'walking' + string(WalkingSpeed_kmhr) + 'kmh' + OSMNetwork_Tag + JunctionPenalties_Walking/Tag + '_cl' + string(Advanced/NumberOfItersForNetworkCleanUp), Descr = "The walking network in the signatures of the walking legs and the direct walking trip: speed, the OSM network cache, the junction penalties and the iterations of the network clean-up.";
+	// '_fts0' is fixed text, like '_fietstel8' in the signature of the OSM network cache, that keeps the signatures of the existing caches and
+	// output the same.
+	parameter<string>   CyclingNetwork_Tag                   := 'cycling' + string(CyclingSpeed_kmhr) + 'kmh' + (CyclingNetwork_FileTag != '' ? CyclingNetwork_FileTag : OSMNetwork_Tag + '_fts0') + JunctionPenalties_Cycling/Tag + '_cl' + string(Advanced/NumberOfItersForNetworkCleanUp), Descr = "The cycling network in the signatures of the cycling legs and the direct cycling trip: speed, the Fietsersbond network (CyclingNetwork_FileTag) or the OSM network cache, the junction penalties and the iterations of the network clean-up.";
+	parameter<string>   CarNetwork_Tag                       := (UseTomTomNetworkForCars ? '_sel-' + Advanced/TomTom_StreetTypeSelection : OSMNetwork_Tag + '-vmax' + string(Advanced/CarSpeed_kmhr) + '-lim' + string(Advanced/CarSpeed_limit_kmhr)) + '_bidir' + string(uint8(Advanced/InterpretAllRoadsAsBidirectional)) + JunctionPenalties_Car/Tag, Descr = "The settings of the car network in the signature of the car caches: the street types of TomTom, or the OSM network cache with the maximum speed and the speed limit, two-way roads and the junction penalties.";
+	parameter<string>   Orgset_Path                          := rjoin(lowercase(/ModelParameters/Orgset), lowercase(Advanced/org_domain_list/label), Advanced/org_domain_list/path), Descr = "The path of the origin set in Advanced/org_domain_list.";
+	parameter<string>   Destset_Path                         := rjoin(lowercase(/ModelParameters/Destset), lowercase(Advanced/dest_domain_list/label), Advanced/dest_domain_list/path), Descr = "The path of the destination set in Advanced/dest_domain_list.";
+	parameter<bool>     OrgDest_UsesRegioYear                := (strcount(Orgset_Path, 'RegioIndelingen/') > 0 && !Orgset_FixedYear) || (strcount(Destset_Path, 'RegioIndelingen/') > 0 && strcount(lowercase(Destset_Path), '/divisions/') == 0), Descr = "Is the origin or destination set a CBS region set without a year of its own, which follows RegioIndelingen_year?";
+	parameter<bool>     OrgDest_UsesBAG                      := strcount(Orgset_Path, 'SourceData/BAG') > 0 || strcount(Destset_Path, 'SourceData/BAG') > 0, Descr = "Does the origin or destination set read the BAG directly, which follows BAG_date?";
+	// '_cw-addresses' is fixed text: the centroids of the region sets are weighted by the residential addresses of the BAG, and the text keeps the
+	// signatures of the existing caches and output.
+	parameter<string>   OrgDest_Tag                          :=
+		'_cw-addresses' + (Advanced/ExcludeOrgNeighbourhoodCentroidsWithoutAddressPop ? '-excl' : '-all')
+		+ (OrgDest_UsesRegioYear ? '-cbs' + RegioIndelingen_year : '')
+		+ (OrgDest_UsesBAG ? '-bag' + BAG_date : '')
+		+ (lowercase(/ModelParameters/Destset) == 'ov_knooppunten' ? '-hubs' + string(Advanced/DistanceHubClusters) + '-' + string(Advanced/Hub_MinLines_BTM) + '-' + string(Advanced/Hub_MinDepartures_BTM) + '-' + string(Advanced/Hub_OperatingHoursPerDay) + '-' + string(Advanced/Hub_DominanceRadius) + '-' + string(Advanced/Hub_DedupRadiusTrain) + '-' + string(Advanced/Hub_MinDirections_BTM) + '-' + string(Advanced/Hub_MinNetworkValue_BTM) : '')
+	,	Descr = "The settings that place the origins and destinations, in the signatures of the legs, car caches and output: the weight of the centroids and whether those without addresses drop out, the CBS year and BAG date where a set reads them, and the public transport nodes as destinations.";
+	parameter<string>   PT_Chains_ParamTag                   :=
+			'_' + lowercase(PriceMethod_effective)
+			+ (NS_FareClass == 'Price_20pct_Discount' ? '-ns20' : (NS_FareClass == 'Price_40pct_Discount' ? '-ns40' : ''))
+			+ (PriceExportsAndIntegrityChecksNeeded ? '' : '-noprice')
+			+ '_ov' + string(round(Advanced/MaxTransferDist)) + '-' + string(round(Advanced/TransferEffectiveSpeed * 3600f)) + '-' + string(round(Transfer_Walking_Time_Costs * 100f)) + '-' + string(round(Transfer_Waiting_Time_Costs * 100f)) + '-m' + string(round(Advanced/GradeSeparatedMinTransferTime)) + '-' + string(round(Advanced/MaxTransferTimeForBoardingSurcharge))
+			+ '_h' + string(round(Advanced/DistanceStopClusters)) + '-' + string(round(Advanced/DistanceTrainStationsSelection))
+			+ '_v' + string(round(PT_Chains_Max_V_Time))
+			+ (Advanced/IFF_TransferTime ? '_iff' + IFF_file_date : '')
+			+ (Advanced/TrainPairTransfers ? '_tp' + TrainPairTransfers_FeedDate : '')
+		, Descr = "Part of the chain cache signature with the parameters the chains depend on that the rest of the signature does not name, such as the fare method and the transfer settings.";
+	parameter<string>   PT_CombinationType                   := = IsMerged ? quote('V-' + Direct_str) : '/NetworkSetup/GenerateOutput/ThisComp/CombinationType', Descr = "The pre- and post-transport type of a public transport component (V-W_N-ovfC), or the direct mode of a direct component (V-WW), as in the signature of the output (NetworkSetup/GenerateOutput/CompOutput_T).";
+	parameter<string>   IntermediateResultsDir               := '%LocalDataProjDir%/IntermediateResults' + OD_Tag, Descr = "The folder of the caches of the car trips, legs and chains; for an OD pair IntermediateResults_<O>_<D>.";
+	parameter<string>   OutputDir                            := = IsMerged ? '/NetworkSetup/ComponentMerge_Def/Dir' : '/NetworkSetup/GenerateOutput/ThisComp/Dir', Descr = "The folder with the output of this run: <Analysis_date>_<PartOfDay>_<OutputLabel>, for WW and CC the origin set (OrgSet_PathTag) in place of the part of the day and OutputLabel, with the suffix of the component (Classifications/Components/OutputSuffix) or _Merged<MergeRunNr>, and the hash of the signature of the output.";
+	parameter<string>   fileNamePrefix                       := OutputDir + '/PerBlock/', Descr = "The folder of the output per origin block.";
+	parameter<string>   OutputExt                            := '.' + OutputFormat, Descr = "The extension of the files in PerBlock and Mediaan.";
+	parameter<string>   ExportClass                          := IsMerged ? 'Merged' : ComponentName == 'WW' || ComponentName == 'CC' ? 'Direct' : ComponentName == 'Car' ? 'Car' : 'PT', Descr = "Which columns the parquet output of this component has: only those that vary within the component, 'Direct' (WW, CC), 'Car' or 'PT'.";
+}

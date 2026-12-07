@@ -1,0 +1,140 @@
+container TrainPairTransfers : using = "LoadFeeds"
+, Descr = "The transfers between two specific trains of transfers.csv of an OVapi feed (ModelParameters/Advanced/TrainPairTransfers), as pairs of moments of the stop_times of the feed of the analysis moment: the alighting from the first train and the boarding of the second, with whether its transfer_type allows (0, 1) or forbids (3) the transfer. A feed before TrainPairTransfers_file_date takes the pairs of that feed, matched on NS station and train numbers."
+{
+	parameter<string> FeedDir := '%NetworkModel_dir%/Infrastructuur/GTFS/' + ModelParameters/Impl/TrainPairTransfers_FeedDate
+	, Descr = "The folder of the feed whose transfers.csv is read: that of the analysis moment, or for an older feed that of TrainPairTransfers_file_date.";
+
+	unit<uint32> Records
+	: StorageName     = "=FeedDir + '/transfers.csv'"
+	, StorageType     = "gdal.vect"
+	, StorageReadOnly = "True"
+	, Descr           = "The rows of transfers.csv: a transfer from a trip at a stop to another trip at a stop, with its transfer_type."
+	, Source          = "OVapi (gtfs.ovapi.nl), transfers.csv of the feed of ModelParameters/Impl/TrainPairTransfers_FeedDate, made from changes.dat of the IFF timetable of NS"
+	{
+		attribute<string> from_stop_id;
+		attribute<string> to_stop_id;
+		attribute<string> from_trip_id;
+		attribute<string> to_trip_id;
+		attribute<string> transfer_type;
+		attribute<bool>   IsConnection   := transfer_type == '0' || transfer_type == '1', Descr = "transfer_type 0 (recommended) or 1 (timed): the transfer is possible, also in less than the IFF transfer time of the station.";
+		attribute<bool>   IsNoConnection := transfer_type == '3', Descr = "transfer_type 3: the transfer is not possible.";
+	}
+
+	container Direct : Descr = "The pairs of transfers.csv of the feed of the analysis moment itself, matched on trip_id and stop_id; a trip that calls twice at a stop is matched at its first call there."
+	{
+		unit<uint64>            c_Trip_Stop                  := combine_unit_uint64(RawTrips, RawStops);
+		attribute<c_Trip_Stop>  TripStop_rel  (RawStopTimes) := combine_data(c_Trip_Stop, RawStopTimes/RawTrip_rel, RawStopTimes/RawStop_rel);
+		attribute<RawStopTimes> From_StopTime_rel  (Records) := rlookup(combine_data(c_Trip_Stop, rlookup(Records/from_trip_id, RawTrips/trip_id), rlookup(Records/from_stop_id, RawStops/stop_id)), TripStop_rel);
+		attribute<RawStopTimes> To_StopTime_rel    (Records) := rlookup(combine_data(c_Trip_Stop, rlookup(Records/to_trip_id, RawTrips/trip_id), rlookup(Records/to_stop_id, RawStops/stop_id)), TripStop_rel);
+
+		unit<uint32> StopTimePairs := select_with_org_rel(IsDefined(From_StopTime_rel) && IsDefined(To_StopTime_rel) && (Records/IsConnection || Records/IsNoConnection))
+		{
+			attribute<RawStopTimes> From_StopTime_rel := ../From_StopTime_rel[org_rel];
+			attribute<RawStopTimes> To_StopTime_rel   := ../To_StopTime_rel[org_rel];
+			attribute<bool>         IsConnection      := Records/IsConnection[org_rel];
+			attribute<bool>         IsNoConnection    := Records/IsNoConnection[org_rel];
+		}
+	}
+
+	container ByNumber : Descr = "For a feed before TrainPairTransfers_file_date: the pairs of that feed as NS station and two train numbers (trip_short_name), matched on the stop_times of the trains of the feed of the analysis moment at a stop of that station whose trip_id carries the train number (1_<n>_<train number>_<date> in the feeds of 9292)."
+	{
+		unit<uint32> NS_Stations := /SourceData/Infrastructure/OVprijzen/NS/NS_Stations;
+
+		unit<uint32> RefTrips
+		: StorageName     = "=FeedDir + '/trips.csv'"
+		, StorageType     = "gdal.vect"
+		, StorageReadOnly = "True"
+		, Source          = "OVapi (gtfs.ovapi.nl), trips.csv of the feed of ModelParameters/TrainPairTransfers_file_date"
+		{
+			attribute<string> trip_id;
+			attribute<string> trip_short_name;
+		}
+		unit<uint32> RefStops
+		: StorageName     = "=FeedDir + '/stops.csv'"
+		, StorageType     = "gdal.vect"
+		, StorageReadOnly = "True"
+		, Source          = "OVapi (gtfs.ovapi.nl), stops.csv of the feed of ModelParameters/TrainPairTransfers_file_date"
+		{
+			attribute<string>      stop_id;
+			attribute<string>      zone_id;
+			attribute<NS_Stations> Station_rel := rlookup(regex_match(zone_id, '^IFF:.+') ? lowercase(regex_replace(zone_id, '^IFF:', '')) : '', NS_Stations/code)
+			, Descr = "The NS station of the stop, from its zone_id IFF:<station code>.";
+		}
+
+		unit<uint32> TrainPairRecords := select_with_org_rel(IsDefined(From_Station_rel) && From_Station_rel == To_Station_rel && FromNumber != '' && ToNumber != '' && (Records/IsConnection || Records/IsNoConnection))
+		, Descr = "The rows of transfers.csv between two trains with a number at the same NS station."
+		{
+			attribute<string> FromKey        := NS_Stations/code[From_Station_rel[org_rel]] + ':' + FromNumber[org_rel];
+			attribute<string> ToKey          := NS_Stations/code[From_Station_rel[org_rel]] + ':' + ToNumber[org_rel];
+			attribute<string> PairKey        := FromKey + '>' + ToKey;
+			attribute<bool>   IsConnection   := Records/IsConnection[org_rel];
+			attribute<bool>   IsNoConnection := Records/IsNoConnection[org_rel];
+		}
+		attribute<NS_Stations> From_Station_rel (Records) := RefStops/Station_rel[rlookup(Records/from_stop_id, RefStops/stop_id)];
+		attribute<NS_Stations> To_Station_rel   (Records) := RefStops/Station_rel[rlookup(Records/to_stop_id, RefStops/stop_id)];
+		attribute<string>      FromNumber       (Records) := MakeDefined(RefTrips/trip_short_name[rlookup(Records/from_trip_id, RefTrips/trip_id)], '');
+		attribute<string>      ToNumber         (Records) := MakeDefined(RefTrips/trip_short_name[rlookup(Records/to_trip_id, RefTrips/trip_id)], '');
+
+		unit<uint32> RefPairs := unique_uint32(TrainPairRecords/PairKey), Descr = "The distinct pairs of NS station and two train numbers; one row that allows the transfer makes it a connection."
+		{
+			attribute<string> FromKey        := rjoin(values, TrainPairRecords/PairKey, TrainPairRecords/FromKey);
+			attribute<string> ToKey          := rjoin(values, TrainPairRecords/PairKey, TrainPairRecords/ToKey);
+			attribute<bool>   IsConnection   := any(TrainPairRecords/IsConnection, rlookup(TrainPairRecords/PairKey, values));
+			attribute<bool>   IsNoConnection := !IsConnection && any(TrainPairRecords/IsNoConnection, rlookup(TrainPairRecords/PairKey, values));
+		}
+
+		attribute<string> TripNumber (RawTrips) := regex_match(RawTrips/trip_id, '^[0-9]+_[0-9]+_0*[0-9]+_[0-9]{8}$') ? regex_replace(RawTrips/trip_id, '^[0-9]+_[0-9]+_0*([0-9]+)_[0-9]{8}$', '$1') : ''
+		, Descr = "The train number in the trip_id 1_<n>_<train number>_<date> of the feeds of 9292, without leading zeros; empty for another trip_id.";
+		attribute<NS_Stations> StopTime_Station_rel (RawStopTimes) := /SourceData/Infrastructure/GTFS/PublicTransportNet/Stops/NS_Stations_rel[RelevantSelection/StopTimes/Stop_rel];
+
+		unit<uint32> RailStopTimes := select_with_org_rel(RelevantSelection/StopTimes/Mode_rel == GTFS_Modes/Selection/V/Rail && TripNumber[RawStopTimes/RawTrip_rel] != '' && IsDefined(StopTime_Station_rel) && pcount(Moments/StopTime_rel) > 0)
+		, Descr = "The stop_times of the trains of the feed of the analysis moment that carry a train number, at a stop of an NS station, with a moment in the network (D-1, D or D+1)."
+		{
+			attribute<string> Key := NS_Stations/code[StopTime_Station_rel[org_rel]] + ':' + TripNumber[RawStopTimes/RawTrip_rel[org_rel]];
+		}
+
+		unit<uint32> AllKeys := union_unit(RefPairs, RefPairs, RailStopTimes)
+		{
+			attribute<string> Key := union_data(., RefPairs/FromKey, RefPairs/ToKey, RailStopTimes/Key);
+		}
+		unit<uint32> Keys := unique_uint32(AllKeys/Key), Descr = "The keys NS station and train number of both sides as numbers, because join_equal_values takes no strings.";
+		attribute<Keys> FromKey_rel (RefPairs)      := rlookup(RefPairs/FromKey, Keys/values);
+		attribute<Keys> ToKey_rel   (RefPairs)      := rlookup(RefPairs/ToKey, Keys/values);
+		attribute<Keys> Key_rel     (RailStopTimes) := rlookup(RailStopTimes/Key, Keys/values);
+
+		unit<uint32> FromJoin := join_equal_values_uint32(FromKey_rel, Key_rel), Descr = "Per pair the stop_times of its first train at its station.";
+		unit<uint32> ToJoin   := join_equal_values_uint32(ToKey_rel, Key_rel), Descr = "Per pair the stop_times of its second train at its station.";
+		unit<uint32> StopTimePairs := join_equal_values_uint32(FromJoin/first_rel, ToJoin/first_rel)
+		{
+			attribute<RefPairs>     Pair_rel          := FromJoin/first_rel[first_rel];
+			attribute<RawStopTimes> From_StopTime_rel := RailStopTimes/org_rel[FromJoin/second_rel[first_rel]];
+			attribute<RawStopTimes> To_StopTime_rel   := RailStopTimes/org_rel[ToJoin/second_rel[second_rel]];
+			attribute<bool>         IsConnection      := RefPairs/IsConnection[Pair_rel];
+			attribute<bool>         IsNoConnection    := RefPairs/IsNoConnection[Pair_rel];
+		}
+	}
+
+	parameter<string> PairsPath := ModelParameters/Impl/TrainPairTransfers_ByNumber ? 'ByNumber/StopTimePairs' : 'Direct/StopTimePairs';
+	unit<uint32> StopTimePairs := =PairsPath, Descr = "The pairs of a stop_time of the first train and one of the second, from Direct or ByNumber."
+	{
+		attribute<RawStopTimes> From_StopTime_rel := =PairsPath + '/From_StopTime_rel';
+		attribute<RawStopTimes> To_StopTime_rel   := =PairsPath + '/To_StopTime_rel';
+		attribute<bool>         IsConnection      := =PairsPath + '/IsConnection';
+		attribute<bool>         IsNoConnection    := =PairsPath + '/IsNoConnection';
+	}
+
+	unit<uint32> Moments     := /SourceData/Infrastructure/GTFS/GetWaitingAtStop/WaitingAtStop;
+	unit<uint32> FromMoments := join_equal_values_uint32(StopTimePairs/From_StopTime_rel, Moments/StopTime_rel);
+	unit<uint32> ToMoments   := join_equal_values_uint32(StopTimePairs/To_StopTime_rel, Moments/StopTime_rel);
+	unit<uint32> MomentPairs := join_equal_values_uint32(FromMoments/first_rel, ToMoments/first_rel)
+	, Descr = "Per pair of stop_times every pair of their moments on the time axis of the network (arrival and departure, on D-1, D and D+1): an alighting event from the first train and a boarding event of the second."
+	{
+		attribute<StopTimePairs> Pair_rel        := FromMoments/first_rel[first_rel];
+		attribute<Moments>       From_Moment_rel := FromMoments/second_rel[first_rel];
+		attribute<Moments>       To_Moment_rel   := ToMoments/second_rel[second_rel];
+		attribute<c_Time_Stops>  c_Exit_rel      := combine_data(c_Time_Stops, Moments/Time_rel[From_Moment_rel], Moments/Stop_rel[From_Moment_rel]);
+		attribute<c_Time_Stops>  c_Reboard_rel   := combine_data(c_Time_Stops, Moments/Time_rel[To_Moment_rel], Moments/Stop_rel[To_Moment_rel]);
+		attribute<bool>          IsConnection    := StopTimePairs/IsConnection[Pair_rel];
+		attribute<bool>          IsNoConnection  := StopTimePairs/IsNoConnection[Pair_rel];
+	}
+}

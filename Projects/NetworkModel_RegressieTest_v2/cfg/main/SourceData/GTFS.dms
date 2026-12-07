@@ -1,0 +1,177 @@
+container GTFS : using = "Geography;classifications", Descr = "The public transport timetable from the GTFS feed: the feed as read, the selection for the analysis window, the network with waiting links and the public transport hubs."
+{
+	unit<uint64> c_Time_Stops     := combine_unit_uint64(Time,RelevantSelection/Stops);
+	unit<uint64> c_StopTime_Time  := combine_unit_uint64(LoadFeeds/RawStopTimes, Time), Descr = "The moments of the stop_times: a stop_time and a time, the key of the moments of which GetWaitingAtStop makes the waiting links.";
+	unit<uint64> c_Time_Places    := combine_unit_uint64(Time,Places);
+	unit<uint32> Places           := RelevantSelection/ScheduledLinks/SL_Places;
+	unit<uint32> c_NS_start_end   := /SourceData/Infrastructure/OVprijzen/NS/NS_TariffUnits_matrix/c_NS_start_end;
+	unit<uint8>  Modes            := GTFS_Modes/Selection;
+	unit<uint32> Trips            := RelevantSelection/Trips;
+	unit<uint32> Routes           := RelevantSelection/Routes;
+
+	#include<LoadFeeds.dms>
+	#include<RelevantSelection.dms>
+	#include<TrainPairTransfers.dms>
+	#include<PT_Hubs.dms>
+	
+	container    GetWaitingAtStop := CreateWaitingAtStopSet_T(RelevantSelection/ScheduledLinks, RelevantSelection/Stops);
+
+ 	Template CreateWaitingAtStopSet_T
+	{
+		unit<uint32> Network;
+		unit<uint32> Stops;
+		///
+		
+		unit<uint32> doubledLinks := union_unit(Network,Network)
+		, Descr = "The ends of the scheduled links, first their departures and then their arrivals, each a moment of a stop_time."
+		{
+			attribute<Time>          Time_rel           := union_data(., Network/fromTime_rel, Network/ToTime_rel);
+			attribute<Trips>         Trip_rel           := union_data(., Network/Trip_rel, Network/Trip_rel);
+			attribute<rdc>           geometry           := union_data(., Network/fromPoint, Network/toPoint);
+			// The stop of the link itself, not the first stop with the same point: where stops share a point, a dwell at one of them would otherwise
+			// connect the nodes of the other stop, so that a ride could not continue there and the chains alighted and boarded the same vehicle again.
+			attribute<Stops>         Stop_rel           := union_data(., Network/FromStop_rel, Network/ToStop_rel);
+			// A link departs at its own stop_time and arrives at the next stop_time of its trip. A moment belongs to a stop_time, not only to a trip
+			// and a time: across a link of 0 seconds a trip is at two stops at the same time, and the dwell at one of them would otherwise get the
+			// stop of the other and be lost.
+			attribute<LoadFeeds/RawStopTimes> StopTime_rel := union_data(., Network/StopTime_rel, LoadFeeds/RawStopTimes/NextStopId[Network/StopTime_rel]);
+			attribute<bool>          IsArrival          := union_data(., const(false, Network, bool), const(true, Network, bool));
+			attribute<c_StopTime_Time> c_StopTime_Time_rel := combine_data(c_StopTime_Time, StopTime_rel, Time_rel);
+			// boarding and alighting of the stop_time of this moment (arrival or departure, the same GTFS row).
+			attribute<bool>          PickupAllowed      := union_data(., Network/FromPickupAllowed,  Network/ToPickupAllowed);
+			attribute<bool>          DropOffAllowed     := union_data(., Network/FromDropOffAllowed, Network/ToDropOffAllowed);
+			
+			attribute<WaitingAtStop> uq_c_StopTime_Time_rel := rlookup(c_StopTime_Time_rel, WaitingAtStop/c_StopTime_Time_rel);
+		}
+	
+		// The moments of the stop_times. A stop_time where the vehicle stands still, with its arrival before its departure, gets a waiting link from
+		// its arrival to its departure.
+		unit<uint32> WaitingAtStop := unique(doubledLinks/c_StopTime_Time_rel)
+		{
+			attribute<c_StopTime_Time> c_StopTime_Time_rel := values;
+			attribute<LoadFeeds/RawStopTimes> StopTime_rel := first_rel(c_StopTime_Time_rel);
+			attribute<Time>        Time_rel           := second_rel(c_StopTime_Time_rel);
+			attribute<Trips>       Trip_rel           := doubledLinks/Trip_rel[invert(doubledLinks/uq_c_StopTime_Time_rel)];
+			attribute<Stops>       Stop_rel           := doubledLinks/Stop_rel[invert(doubledLinks/uq_c_StopTime_Time_rel)];
+			attribute<bool>        IsArrival          := doubledLinks/IsArrival[invert(doubledLinks/uq_c_StopTime_Time_rel)];
+			attribute<Routes>      Route_rel          := Trips/Route_rel[Trip_rel];
+			
+			attribute<string>      RouteName          := Trips/Label[Trip_rel];
+			// The arrival of a stop_time followed by its departure; the departure on one service day and the arrival on the next are not linked.
+			attribute<.>           NextMoment         := StopTime_rel == StopTime_rel[add_or_null(id(.),1)] && IsArrival && not(IsArrival[add_or_null(id(.),1)])
+			                                             ? add_or_null(id(.),1)
+			                                             : null_u;
+			
+			unit<uint32> MakeWaitingLines := union_unit(., .)
+			{
+				attribute<rdc>    geometry     := union_data(., Stops/geometry[Stop_rel], Stops/geometry[Stop_rel]);
+				attribute<..>     sequence_rel := union_data(., id(..), id(..));
+				attribute<uint32> ordinal      := union_data(., const(0,..,uint32), const(1,..,uint32));
+			}
+
+			attribute<rdc>         geometry     (arc) := points2sequence(MakeWaitingLines/geometry, MakeWaitingLines/sequence_rel, MakeWaitingLines/ordinal);
+			attribute<Stops>       FromStop_rel       := Stop_rel;
+			attribute<Stops>       ToStop_rel         := Stop_rel;
+			attribute<rdc>         FromPoint          := Stops/geometry[FromStop_rel];
+			attribute<rdc>         ToPoint            := Stops/geometry[ToStop_rel];
+			attribute<Time>        FromTime_rel       := Time_rel;
+			attribute<Time>        ToTime_rel         := Time_rel[NextMoment];
+			attribute<s_f>         Duration           := FromTime_rel <= ToTime_rel
+			                                             ? float32(sub_or_null(ToTime_rel,FromTime_rel))[s_f]
+			                                             : float32(sub_or_null(ToTime_rel + #Time,FromTime_rel))[s_f]; // duration in seconds
+			attribute<string>      Label              := 'Waiting at stop: ' + Stops/Name[FromStop_rel] + ' from ' + Time/Label[FromTime_rel] + ' to ' + Time/Label[ToTime_rel];
+			// a dwell between arrival and departure at a stop belongs to a GTFS stop_time, and both nodes get its boarding and alighting rule.
+			// This is needed at the edge of the time window, where the incoming scheduled link falls outside the set.
+			attribute<bool>        PickupAllowed      := doubledLinks/PickupAllowed[invert(doubledLinks/uq_c_StopTime_Time_rel)];
+			attribute<bool>        DropOffAllowed     := doubledLinks/DropOffAllowed[invert(doubledLinks/uq_c_StopTime_Time_rel)];
+			attribute<bool>        FromPickupAllowed  := PickupAllowed;
+			attribute<bool>        FromDropOffAllowed := DropOffAllowed;
+			attribute<bool>        ToPickupAllowed    := PickupAllowed[NextMoment];
+			attribute<bool>        ToDropOffAllowed   := DropOffAllowed[NextMoment];
+		}
+	}
+
+	unit<uint32> PublicTransportNet := union_unit(RelevantSelection/ScheduledLinks, GetWaitingAtStop/WaitingAtStop)
+	, Descr = "full public transport network including waiting at stop"
+	, Using = "RelevantSelection"
+	{	
+		unit<uint32>         SL_Places          := RelevantSelection/ScheduledLinks/SL_Places;
+		unit<uint32>         uq_TimeStop        := RelevantSelection/ScheduledLinks/uq_TimeStop;
+		unit<uint32> Stops := RelevantSelection/Stops
+		{
+			unit<uint64>    c_Stop_Stop      := combine_unit_uint64(Stops, Stops);
+			unit<uint32> Find_StopClusters := join_near_values(geometry, geometry, float64(ModelParameters/Advanced/DistanceStopClusters))
+			{
+				attribute<rdc>         geometry        := ../geometry[first_rel];
+				attribute<c_Stop_Stop> c_Stop_Stop_rel := combine_data(c_Stop_Stop, first_rel, second_rel);
+			}
+			
+			unit<uint32> Find_Trainstations_Clusters := join_near_values(geometry, SourceData/Infrastructure/Infrastructure/Trainstations/geometry, float64(ModelParameters/Advanced/DistanceTrainStationsSelection))
+			{
+				attribute<string> Trainstations_code := SourceData/Infrastructure/Infrastructure/Trainstations/code[second_rel];
+				attribute<bool>   IsICStation        := SourceData/Infrastructure/Infrastructure/Trainstations/IsIC[second_rel];
+				attribute<OVprijzen/NS/NS_Stations> NS_Stations_rel := rlookup(lowercase(Trainstations_code), OVprijzen/NS/NS_Stations/code);
+			}
+			
+			// The NS station of a stop, for the NS price and the through fare: the station within DistanceTrainStationsSelection, else the station with
+			// exactly the same name (only for rail stops; platform stops are named after their station). The name is needed where the platforms lie
+			// further from the station point, as in Vught.
+			attribute<OVprijzen/NS/NS_Stations> NS_Stations_rel_near := lookup(invert(Find_Trainstations_Clusters/first_rel), Find_Trainstations_Clusters/NS_Stations_rel);
+			attribute<SourceData/Infrastructure/Infrastructure/Trainstations> Trainstation_byname_rel := rlookup(Mode_rel == GTFS_Modes/Selection/V/Rail ? lowercase(stop_name) : '', lowercase(SourceData/Infrastructure/Infrastructure/Trainstations/label));
+			attribute<OVprijzen/NS/NS_Stations> NS_Stations_rel := MakeDefined(NS_Stations_rel_near, rlookup(lowercase(SourceData/Infrastructure/Infrastructure/Trainstations/code[Trainstation_byname_rel]), OVprijzen/NS/NS_Stations/code));
+			attribute<bool> IsNSICStation    := lookup(invert(Find_Trainstations_Clusters/first_rel),  Find_Trainstations_Clusters/IsICStation);
+			
+			// The OV-fiets starts at a stop within DistanceOVFietsStops of an OV-fiets location, and at every platform of a train station with an
+			// OV-fiets location within DistanceOVFietsTrainStations of its station point, because in the feed each platform is a stop of its own.
+			attribute<SourceData/Infrastructure/Infrastructure/Trainstations> Trainstation_rel := MakeDefined(lookup(invert(Find_Trainstations_Clusters/first_rel), Find_Trainstations_Clusters/second_rel), Trainstation_byname_rel)
+			, Descr = "The train station of a stop, as for NS_Stations_rel: the station within DistanceTrainStationsSelection, else the station with exactly the same name (rail stops only).";
+			attribute<bool> IsRailStop_OVFiets := Mode_rel == GTFS_Modes/Selection/V/Rail && MakeDefined(HasOVFiets_Trainstation[Trainstation_rel], false)
+			, Descr = "Is this a rail stop of a train station with an OV-fiets location within DistanceOVFietsTrainStations of its station point?";
+			attribute<bool> IsOVFietsStation := IsDefined(invert(Find_OVFiets_Stops/first_rel)) || IsRailStop_OVFiets;
+			
+			attribute<bool> HasOVFiets_Trainstation (SourceData/Infrastructure/Infrastructure/Trainstations) := IsDefined(invert(Find_OVFiets_Trainstations/first_rel))
+			, Descr = "Does an OV-fiets location lie within DistanceOVFietsTrainStations of the station point?";
+			unit<uint32> Find_OVFiets_Trainstations := join_near_values(SourceData/Infrastructure/Infrastructure/Trainstations/geometry, SourceData/Infrastructure/Infrastructure/OV_Fiets_Stations/geometry, float64(ModelParameters/Advanced/DistanceOVFietsTrainStations));
+			
+			unit<uint32> Find_OVFiets_Stops := join_near_values(geometry, SourceData/Infrastructure/Infrastructure/OV_Fiets_Stations/geometry, float64(ModelParameters/Advanced/DistanceOVFietsStops))
+			{
+				attribute<rdc> geometry := ../geometry[first_rel];
+			}
+		}
+		
+		unit<uint32>         Routes             := RelevantSelection/Routes;
+		
+		attribute<rdc>       geometry     (arc) := union_data(., RelevantSelection/ScheduledLinks/geometry, GetWaitingAtStop/WaitingAtStop/geometry);
+		attribute<rdc>       From_Point         := union_data(., RelevantSelection/ScheduledLinks/FromPoint, GetWaitingAtStop/WaitingAtStop/FromPoint);
+		attribute<rdc>       To_Point           := union_data(., RelevantSelection/ScheduledLinks/ToPoint, GetWaitingAtStop/WaitingAtStop/ToPoint);
+		attribute<Stops>     From_Stop_rel      := union_data(., RelevantSelection/ScheduledLinks/FromStop_rel, GetWaitingAtStop/WaitingAtStop/FromStop_rel);
+		attribute<Stops>     To_Stop_rel        := union_data(., RelevantSelection/ScheduledLinks/ToStop_rel, GetWaitingAtStop/WaitingAtStop/ToStop_rel);
+		
+		attribute<string>    Label              := union_data(., RelevantSelection/ScheduledLinks/Label, GetWaitingAtStop/WaitingAtStop/Label);
+		attribute<Time>      From_Time_rel      := union_data(., RelevantSelection/ScheduledLinks/FromTime_rel, GetWaitingAtStop/WaitingAtStop/FromTime_rel);
+		attribute<Time>      To_Time_rel        := union_data(., RelevantSelection/ScheduledLinks/ToTime_rel, GetWaitingAtStop/WaitingAtStop/ToTime_rel);
+		attribute<s_f>       Duration           := union_data(., RelevantSelection/ScheduledLinks/Duration, GetWaitingAtStop/WaitingAtStop/Duration);
+		attribute<LinkTypes> LinkType_rel       := union_data(., const(LinkTypes/V/Scheduled,RelevantSelection/ScheduledLinks,LinkTypes), const(LinkTypes/V/Waiting_at_Stop, GetWaitingAtStop/WaitingAtStop, LinkTypes));
+		
+		attribute<km>        Length             := union_data(., RelevantSelection/ScheduledLinks/Length, const(0, GetWaitingAtStop/WaitingAtStop, km));
+		attribute<Modes>     Mode_rel           := union_data(., RelevantSelection/ScheduledLinks/Mode_rel, const(Modes/V/Waiting, GetWaitingAtStop/WaitingAtStop, Modes));
+		attribute<uint32>    Trip_rel           := union_data(., RelevantSelection/ScheduledLinks/Trip_rel, GetWaitingAtStop/WaitingAtStop/trip_rel);
+		attribute<LoadFeeds/RawStopTimes> StopTime_rel := union_data(., RelevantSelection/ScheduledLinks/StopTime_rel, const(value(null_u, LoadFeeds/RawStopTimes), GetWaitingAtStop/WaitingAtStop)), Descr = "The stop_time where a scheduled link departs, for its section of the shape of its trip on the map of an OD pair; null for a waiting link.";
+		attribute<Agencies>  Agency_rel         := union_data(., RelevantSelection/ScheduledLinks/Agency_rel, const(0/0, GetWaitingAtStop/WaitingAtStop));
+		attribute<Routes>    Route_rel          := union_data(., RelevantSelection/ScheduledLinks/Route_rel, GetWaitingAtStop/WaitingAtStop/Route_rel);
+		attribute<string>    RouteName          := union_data(., RelevantSelection/ScheduledLinks/RouteName, const('Waiting', GetWaitingAtStop/WaitingAtStop));
+		attribute<string>    RouteName_short    := union_data(., RelevantSelection/ScheduledLinks/RouteName_short, const('Waiting', GetWaitingAtStop/WaitingAtStop));
+		 
+		// boarding and alighting according to the GTFS stop_times, at the start and end of each link (also a waiting link: a dwell within a
+		// trip, with the rule of its stop_time); see Get_Windowed_Agency_Set_T/Set/NodeSet/CanBoard and CanAlight.
+		attribute<bool>      FromPickupAllowed  := union_data(., RelevantSelection/ScheduledLinks/FromPickupAllowed,  GetWaitingAtStop/WaitingAtStop/FromPickupAllowed);
+		attribute<bool>      FromDropOffAllowed := union_data(., RelevantSelection/ScheduledLinks/FromDropOffAllowed, GetWaitingAtStop/WaitingAtStop/FromDropOffAllowed);
+		attribute<bool>      ToPickupAllowed    := union_data(., RelevantSelection/ScheduledLinks/ToPickupAllowed,    GetWaitingAtStop/WaitingAtStop/ToPickupAllowed);
+		attribute<bool>      ToDropOffAllowed   := union_data(., RelevantSelection/ScheduledLinks/ToDropOffAllowed,   GetWaitingAtStop/WaitingAtStop/ToDropOffAllowed);
+
+		attribute<c_NS_start_end> c_NS_start_end_rel := combine_data(c_NS_start_end, NS_StartPoint_rel, NS_EndPoint_rel);
+		attribute</SourceData/Infrastructure/OVprijzen/NS/NS_stations> NS_StartPoint_rel := Stops/NS_Stations_rel[From_Stop_rel];
+		attribute</SourceData/Infrastructure/OVprijzen/NS/NS_stations> NS_EndPoint_rel := Stops/NS_Stations_rel[To_Stop_rel];
+		
+	}
+}

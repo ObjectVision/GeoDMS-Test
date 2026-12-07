@@ -1,0 +1,33 @@
+container ConfigSettings
+{
+	// Where the source data are. This file is in git so that a fresh download of main opens, because main.dms always loads it.
+	//
+	// To use another location, do not change this file but give the value to GeoDMS. GeoDMS looks for an Overridable
+	// first in the environment variable GEODMS_Overridable_<name>, then in the registry under
+	// HKEY_CURRENT_USER\Software\ObjectVision\<computer name>\GeoDMS\<name>, and only then here (AbstrStorageManager.cpp,
+	// GetRegConfigSetting). In GeoDmsGui, Settings > Config Options writes the value to the registry.
+	container Overridable
+	{
+		parameter<string> NetworkModel_Dir     := '%SourceDataDir%/NetworkModel';          // source data: GTFS, networks, CBS, ...
+		parameter<string> NetworkModel_PrivDir := '%SourceDataDir%/NetworkModel_priv';     // TomTom (licensed)
+		// The component that a GeoDmsRun step calculates (ModelParameters/Impl/ComponentName): batch/UpdateAll.cmd sets it per step in the
+		// environment variable GEODMS_Overridable_RunComponent; 'gui' means ModelParameters/GuiComponent.
+		parameter<string> RunComponent         := 'gui';
+		// The merge variant and the settings that batch/UpdateAll.cmd gives per call (-variant <name>, -set <name> <value>) in the
+		// environment variable GEODMS_Overridable_<name> (ModelParameters/Impl/Given), with the value ModelParameters for a setting it does
+		// not give. That value, also the default here, means not given: the value of ModelParameters applies. It cannot be empty, because
+		// GeoDMS does not replace a placeholder whose value is empty.
+		parameter<string> Variant              := 'ModelParameters';
+		parameter<string> AnalysisMoment       := 'ModelParameters';
+		parameter<string> PartOfDay            := 'ModelParameters';
+		parameter<string> Orgset               := 'ModelParameters';
+		parameter<string> Destset              := 'ModelParameters';
+		parameter<string> OutputLabel          := 'ModelParameters';
+		parameter<string> NS_TariffChoice      := 'ModelParameters';
+		parameter<string> MergeCriteria        := 'ModelParameters';
+		// The area and the number of departure moments of the test, given by the environment variables GEODMS_Overridable_Test_Province and
+		// GEODMS_Overridable_Test_NrMoments (batch/full.py sets them).
+		parameter<string> Test_Province        := 'Utrecht';   // the origins and destinations are the Wijk areas of this province, as in the names of Provincie/V
+		parameter<string> Test_NrMoments       := '4';         // the number of departure moments of the part of the day: 4 is 07:00, 07:15, 07:30 and 07:45; 1 to 4
+	}
+}

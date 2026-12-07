@@ -1,0 +1,165 @@
+container Geography : using = "units"
+{
+	#include <ngr_layer.dms>
+	#include <ngr_layer_lea.dms>
+
+	unit<dpoint>     rdc_base          : SpatialReference = "EPSG:28992", DialogData = "ngr_layer";
+	unit<dpoint> rdc := range(rdc_base, point_xy(0d, 300000d), point_xy(280000d, 625000d)) //all of the Netherlands
+	{
+		parameter<float32> PenWorldWidth := 1f, DialogData = "PenWorldWidth";
+	}
+	unit<ipoint>     rdc_cm            := gridset(rdc, point_xy(0.01,0.01), point_xy(0.0, 0.0), ipoint);
+	unit<ipoint>     rdc_mm            := gridset(rdc, point_xy(0.001,0.001), point_xy(0.0, 0.0), ipoint);
+
+	// fpoint variant of rdc, ONLY to read caches that were written when rdc was float32: the old TomTom fss (TomTom/FromFss). A dpoint
+	// declaration silently misreads such bytes (extent 1e41, no message), so read them as rdc_f32 and cast with [rdc] afterwards. New caches are mmd and carry their own value type, so this is only for old material.
+unit<fpoint> rdc_f32_base : SpatialReference = "EPSG:28992";
+unit<fpoint> rdc_f32      := range(rdc_f32_base, point_xy(0f, 300000f), point_xy(280000f, 625000f));
+
+unit<dpoint> wgs84_base       : SpatialReference = "EPSG:4326";
+	unit<fpoint>     LambertEA_base    : SpatialReference = "EPSG:3035", DialogData = "ngr_layer_lea";
+	unit<fpoint>     LambertEA         := range(LambertEA_base, point_xy(2500000f, 1300000f), point_xy(4900000f, 4300000f));
+	unit<fpoint>     WebMercator_base  : SpatialReference = "EPSG:3857";
+	
+	unit<uint32> selection_polygon : nrofrows = 1, Using = "units"
+	{
+		parameter<rdc> top_left       := point_xy(x_min - 5000[m_f64], y_max + 5000[m_f64], rdc); //XY
+		parameter<rdc> top_right      := point_xy(x_max + 5000[m_f64], y_max + 5000[m_f64], rdc);
+		parameter<rdc> bottom_left    := point_xy(x_min - 5000[m_f64], y_min - 5000[m_f64], rdc);
+		parameter<rdc> bottom_right   := point_xy(x_max + 5000[m_f64], y_min - 5000[m_f64], rdc);
+		
+		unit<uint32> point_set : nrofrows = 5
+		{
+			attribute<rdc> point        := union_data(., top_left, top_right, bottom_right, bottom_left, top_left);
+			attribute<..>  sequence_rel := const(0, .);
+			attribute<.>   ordinal      := id(.);
+		}
+		
+		attribute<rdc> polygon (poly) := points2polygon(point_set/point, point_set/sequence_rel, point_set/ordinal);
+	}
+	
+	unit<uint32> Gridsizes : nrofrows = 7
+	{
+		attribute<m>      size : [25, 100, 500, 1000, 5000, 10000, 50000];
+		attribute<string> name := 'size_'+string(size)+'m';
+	}
+
+	unit<spoint>     rdc_25m           := perGridsize/size_25m/domain;
+	unit<spoint>     rdc_100m          := perGridsize/size_100m/domain;
+	unit<spoint>     rdc_500m          := perGridsize/size_500m/domain;
+	unit<spoint>     rdc_1000m         := perGridsize/size_1000m/domain;
+	unit<spoint>     rdc_5000m         := perGridsize/size_5000m/domain;
+	unit<spoint>     rdc_10000m        := perGridsize/size_10000m/domain;
+	unit<spoint>     rdc_50000m        := perGridsize/size_50000m/domain;
+
+	parameter<m_f64> x_min             := 0[m_f64];
+	parameter<m_f64> x_max             := 280000[m_f64];
+	parameter<m_f64> y_min             := 300000[m_f64];
+	parameter<m_f64> y_max             := 625000[m_f64];
+	
+	
+	container        perGridsize       :=
+		for_each_ne(
+			Gridsizes/name
+			, 'Create_GridDomain_T('+string(Gridsizes/size)+'[m_f64])'
+		);
+	
+	Template Create_GridDomain_T
+	{
+		parameter<m_f64> gridsize;
+		
+		parameter<int16> nr_cols  := int16((x_max - x_min) / gridsize);
+		parameter<int16> nr_rows  := int16((y_max - y_min) / gridsize);
+		
+		unit<spoint> domain :=
+			range(
+				 gridset(
+					 rdc
+					,point_xy(gridsize, -gridsize, rdc)
+					,point_xy(x_min, y_max, rdc)
+					,spoint
+				)
+				,point_xy(0s, 0s)
+				,point_xy(nr_cols, nr_rows)
+			)
+		,	DialogData = "rdc"
+		{
+			parameter<m_f64>    gridsize      := ../gridsize;
+			parameter<int16>    nr_cols       := ../nr_cols;
+			attribute<rdc>      point         := mapping(., rdc) + point_xy(-0.5d * gridsize, 0.5d * gridsize, rdc);
+			attribute<rdc>      geometry      := mapping(., rdc) + point_xy(-0.5d * gridsize, 0.5d * gridsize, rdc);
+			attribute<uint32>   id_rel        := value(uint32(pointrow(id(.))) * uint32(nr_cols) + uint32(pointcol(id(.))), id_key);
+			unit<uint32>        id_key        := range(uint32, 0, #domain);
+			
+			attribute<rdc_100m> rdc_100m_rel  := mapping(., rdc_100m);
+			attribute<rdc_500m> rdc_500m_rel  := mapping(., rdc_500m);
+			
+			parameter<ha>       NrHaPerCell   := convert(gridsize * gridsize, ha);
+			parameter<km2>      NrKm2PerCell  := NrHaPerCell[km2];
+			attribute<bool>     IsNetherlands := IsDefined(point_in_polygon(geometry, /SourceData/RegioIndelingen/NL/Netherlands_10kbuffer));
+		}
+		
+		unit<uint32> points := select_with_org_rel(domain/IsNetherlands)
+		{
+			attribute<rdc>      geometry     := org_rel -> geometry;
+			attribute<float64>  x            := PointCol(geometry);
+			attribute<float64>  y            := PointRow(geometry);
+			attribute<domain>   grid_rel     := geometry[domain];
+			attribute<rdc_100m> rdc_100m_rel := geometry[rdc_100m];
+		}
+	}
+
+	unit<uint8> Matrix : nrofrows = 23
+	{
+		attribute<m>      Size : [ 0, 17, 25, 50, 100, 150, 200, 300, 500, 625, 1000, 1250, 1500, 2000, 2250, 2500, 3250, 5000, 5250, 10000, 10250, 20000, 20250 ];
+		attribute<string> name := 'pot'+string(size)+'m';
+	}
+	
+	container        Distmatrices_25m  := for_each_nex(Matrix/name, 'Distmatrices/Impl_25m/'+Matrix/name+'/PotRange', spoint);
+	container        Distmatrices_100m := for_each_nex(Matrix/name, 'Distmatrices/Impl_100m/'+Matrix/name+'/PotRange', spoint);
+	
+	container Distmatrices
+	{
+		unit<uint32> Dist2Range;
+		
+		template potrange
+		{
+			parameter<m>       CellSize     : Descr = "The grid cell size.";
+			parameter<m>       CutoffRadius : Descr = "The cut-off radius.";
+			parameter<float32> Radius       := CutoffRadius / CellSize, Descr = "The cut-off radius in grid cells.";
+			parameter<float32> Area         := pi()[float32] * Radius^2f;
+			
+			unit<spoint>       tmpRange     := range(spoint, point_yx(-int16(Radius), -int16(Radius)), point_yx(int16(Radius) + 1s, int16(Radius) + 1s));
+			unit<spoint> potRange := tmpRange
+			{
+				attribute<Dist2Range> distMatr           := dist2(point_yx(0s, 0s, tmpRange), Dist2Range);
+				attribute<float32>    dist               := sqrt(float32(distMatr));
+				attribute<float32>    dist_scaled        := dist / Radius;
+				
+				attribute<float32>    rev_dist           := max_elem(Radius - dist, 0f);
+				parameter<float32>    rev_dist_max       := max(rev_dist);
+				attribute<float32>    rev_dist_scaled    := rev_dist / rev_dist_max;
+				attribute<float32>    AbsWeight          := distMatr[float32] <= (Radius * Radius)
+				                                            ? distMatr[float32] != 0f
+				                                                ? 1f / (distMatr[float32] ^ 2f)
+				                                                : 1f
+				                                            : 0f;
+				attribute<float32>    AbsWeight_ln       := distMatr[float32] <= (Radius * Radius)
+				                                            ? distMatr[float32] != 0f
+				                                                ? 1f / (distMatr[float32] / Radius)
+				                                                : 1f
+				                                            : 0f;
+				attribute<float32>    RelWeight          := scalesum(     AbsWeight , 1.0f);
+				attribute<float32>    RelWeightSqrt      := scalesum(Sqrt(AbsWeight), 1.0f);
+				attribute<float32>    Flat2              := float32(distMatr <= uint32(Radius * Radius));
+				attribute<float32>    Flat_Visualisation := dist <= 1.5f ? 1f : 0f;
+				attribute<float32>    neighbourhood      := distMatr > 0 ? 1f : 0f;
+				parameter<float32>    Area               := sum(Flat2);
+				attribute<float32>    Binary             := distMatr <= 100 ? 1f : 0f;
+			}
+		}
+		
+		container    Impl_25m   := for_each_ne(Matrix/name, 'potrange(25[m],'+string(Matrix/size)+'[m])');
+		container    Impl_100m  := for_each_ne(Matrix/name, 'potrange(100[m],'+string(Matrix/size)+'[m])');
+	}	
+}

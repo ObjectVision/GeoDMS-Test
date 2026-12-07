@@ -1,0 +1,56 @@
+Template Get_Windowed_Agency_Set_T : Descr = "Template for the links of the public transport network within the analysis window and the agency selection selection_str, with their nodes (time, stop, route)."
+{
+	parameter<string> selection_str;
+	///
+	
+	unit<uint32> Set := ='select_with_attr_by_cond('+impl/PT_path_str+',PTnet_prep/IsSub_from && PTnet_prep/IsSub_to && PTnet_prep/IsSub_dur'+selection_str+')'
+	, using = "impl", Descr = "The links of the public transport network that depart at or after the first departure moment, arrive before the last arrival moment, last no longer than MaxPTTime and meet selection_str."
+	{
+		attribute<c_Time_Stops> c_fromTime_Stop_rel  := combine_data(c_Time_Stops, From_Time_rel, From_Stop_rel);
+		attribute<c_Time_Stops> c_toTime_Stop_rel    := combine_data(c_Time_Stops, To_Time_rel, To_Stop_rel);
+		
+		attribute<NodeSet>      F1                   := rlookup(c_fromTime_Stop_Route_rel, NodeSet/c_Time_Stop_Route_rel);
+		attribute<NodeSet>      F2                   := rlookup(c_toTime_Stop_Route_rel, NodeSet/c_Time_Stop_Route_rel);
+		
+		attribute<c_Time_Stop_Routes> c_fromTime_Stop_Route_rel := combine_data(c_Time_Stop_Routes, c_fromTime_Stop_rel, Route_rel);
+		attribute<c_Time_Stop_Routes> c_toTime_Stop_Route_rel := combine_data(c_Time_Stop_Routes, c_toTime_Stop_rel, Route_rel);
+
+		unit<uint32> doubledLinks := union_unit(., .)
+		, Descr = "in order to get a set of all time-Stop events"
+		{
+			attribute<Time>               Time_rel              := union_data(., from_Time_rel, to_Time_rel);
+			attribute<rdc>                geometry              := union_data(., from_Point, to_Point);
+			attribute<Stops>              Stop_rel              := union_data(., From_Stop_rel, To_Stop_rel);
+			attribute<Routes>             Route_rel             := union_data(., ../Route_rel, ../Route_rel);
+			attribute<c_Time_Stops>       c_Time_Stop_rel       := combine_data(c_Time_Stops, Time_rel, Stop_rel);
+			attribute<c_Time_Stop_Routes> c_Time_Stop_Route_rel := combine_data(c_Time_Stop_Routes, c_Time_Stop_rel, Route_rel);
+		}
+		
+		unit<uint32> NodeSet := unique(doubledLinks/c_Time_Stop_Route_rel), Descr = "The nodes of the network: every unique (time, stop, route) at the start or end of a link."
+		{
+			attribute<c_Time_Stop_Routes> c_Time_Stop_Route_rel := values;
+			
+			attribute<c_Time_Stops> c_Time_Stop_rel     := first_rel(c_Time_Stop_Route_rel);
+			attribute<Routes>       Route_rel           := second_rel(c_Time_Stop_Route_rel);
+			attribute<Agencies>     Agency_rel          := Routes/Agency_rel[Route_rel];
+			
+			attribute<Time>         Time_rel            := first_rel(c_Time_Stop_rel);
+			attribute<Stops>        Stop_rel            := second_rel(c_Time_Stop_rel);
+			attribute<rdc>          geometry            := Stops/geometry[Stop_rel];
+			attribute<string>       Label               := Stops/label[Stop_rel] + ' @ ' + Time/Label[Time_rel];
+			
+			attribute<.>            OrgNode_rel   (org) := rlookup(org/geometry,  geometry);
+			attribute<.>            DestNode_rel (dest) := rlookup(dest/geometry, geometry);
+			attribute<NS_Stations>  NS_Stations_rel     := Stops/NS_Stations_rel[Stop_rel];
+
+			// may a ride begin (boarding) or end (alighting) here? According to the GTFS stop_time of the trip(s) at this node: the start of
+			// the departing and the end of the arriving links in the set, both scheduled and waiting links (see PublicTransportNet/FromPickupAllowed).
+			// MakeODs/OD_L and OD_R keep only rides with CanBoard at the start and CanAlight at the end.
+			attribute<bool>         CanBoard            := any(../FromPickupAllowed, ../F1) || any(../ToPickupAllowed, ../F2);
+			attribute<bool>         CanAlight           := any(../ToDropOffAllowed, ../F2) || any(../FromDropOffAllowed, ../F1);
+			attribute<uint32>       DepTrip_rel         := ../Trip_rel[rlookup(id(.), ../F1)], Descr = "the trip of a link departing from this node (a scheduled link or a waiting link, which also belongs to a trip), the trip a ride follows in practice; MakeODs/OD_L uses it to decide whether the ride runs on the HSL Schiphol-Rotterdam.";
+		}
+		
+		unit<uint64>            c_NodeSet            := combine_unit_uint64(NodeSet, NodeSet);
+	}
+}

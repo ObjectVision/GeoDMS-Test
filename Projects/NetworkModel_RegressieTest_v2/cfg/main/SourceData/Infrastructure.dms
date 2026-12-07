@@ -1,0 +1,125 @@
+container Infrastructure : Descr = "The train stations of NS, the OV-fiets locations and the transfer time per station from the NS timetable."
+{
+	unit<uint32> Read_NS_Stations_SHP
+	:	StorageName     = "%NetworkModel_dir%/Infrastructuur/NS_treinstations_20230301.shp"
+	,	StorageType     = "gdal.vect"
+	,	StorageReadOnly = "True"
+	,	URL             = "https://hub.arcgis.com/datasets/822b7e9ad10e476e9092265416ad484d/explore?location=50.006768%2C8.947104%2C6.62"
+	{
+		attribute<wgs84_base> geometry;
+		attribute<rdc>        geometry_rd := LatLongWgs842RD(geometry, dpoint)[rdc];
+		attribute<string>     Land;
+		attribute<string>     lang;
+		attribute<string>     Type;
+		attribute<string>     type_code   := (Type == 'knooppuntintercitystation' || Type == 'intercitystation' || Type == 'megastation')
+		                                     ? 'IC'
+		                                     : (Type == 'knooppuntsneltreinstation' || Type == 'sneltreinstation')
+		                                         ? 'ST'
+		                                         : (Type == 'knooppuntstoptreinstation' || Type == 'stoptreinstation')
+		                                             ? 'SPR'
+		                                             : 'Anders', Descr = "The station type in short: 'IC' for (hub) intercity and mega stations, 'ST' for (hub) fast train stations, 'SPR' for (hub) local train stations, else 'Anders'.";
+	}
+	
+	unit<uint32> IC_Stations := select_with_org_rel(Read_NS_Stations_SHP/type_code == 'IC' && Read_NS_Stations_SHP/Land == 'NL'), Descr = "The intercity stations in the Netherlands."
+	{
+		attribute<rdc>    geometry := Read_NS_Stations_SHP/geometry_rd[org_rel];
+		attribute<string> code     := Read_NS_Stations_SHP/code[org_rel];
+		attribute<string> label    := Read_NS_Stations_SHP/lang[org_rel];
+		
+		attribute<uq>     uq_rel   := rlookup(geometry, uq/geometry);
+		unit<uint32> uq := unique(geometry)
+		{
+			attribute<rdc>    geometry := values;
+			attribute<string> label    := ../label[invert(uq_rel)];
+			attribute<string> code     := ../code[invert(uq_rel)];
+		}
+	}
+	unit<uint32> Read_FormerNSStations
+	:	StorageName     = "%ProjDir%/Data/Tarieven_NS/NS_stations_aanvulling.csv"
+	,	StorageType     = "gdal.vect"
+	,	StorageReadOnly = "True"
+	,	URL             = "https://rijdendetreinen.nl/en/open-data/stations"
+	,	Descr           = "Stations that NS served until LastNSDay (yyyymmdd) and that are not on the station map of 1 March 2023, with code, name and location in WGS84: the Hoekse Lijn after Schiedam Centrum, a metro line since 1 April 2017."
+	,	Source          = "Code, name, geo_lat and geo_lng from stations-2015-08-nl.csv of Rijden de Treinen (August 2015, CC0, retrieved 2026-11-18); LastNSDay 20170331 from the end of NS service on the Hoekse Lijn on 1 April 2017 (en.wikipedia.org, Hoek van Holland Strand railway station, read 2026-11-18)."
+	{
+	}
+	unit<uint32> FormerNSStations := select_with_org_rel(uint32(Read_FormerNSStations/LastNSDay) >= uint32(ModelParameters/Impl/GTFS_file_date))
+	, Descr = "The stations of Read_FormerNSStations that NS still served on the day of the feed (GTFS_file_date up to LastNSDay); they complete Trainstations and OVprijzen/NS/NS_stations, and are none for a later feed."
+	{
+		attribute<rdc>    geometry := LatLongWgs842RD(point_xy(float64(Read_FormerNSStations/geo_lng[org_rel]), float64(Read_FormerNSStations/geo_lat[org_rel]), wgs84_base), rdc);
+		attribute<string> code     := Read_FormerNSStations/code[org_rel];
+		attribute<string> label    := Read_FormerNSStations/naam[org_rel];
+	}
+	unit<uint32> Trainstations_Map := select_with_org_rel(Read_NS_Stations_SHP/Land == 'NL'), Descr = "The train stations in the Netherlands on the station map of 1 March 2023.";
+	unit<uint32> Trainstations := union_unit(Trainstations_Map, FormerNSStations), Descr = "The train stations in the Netherlands: those on the station map, then the FormerNSStations of the feed, with IsIC for the intercity stations; GTFS matches its rail stops to them for the NS fares."
+	{
+		attribute<rdc>    geometry := union_data(., Read_NS_Stations_SHP/geometry_rd[Trainstations_Map/org_rel], FormerNSStations/geometry);
+		attribute<string> code     := union_data(., Read_NS_Stations_SHP/code[Trainstations_Map/org_rel], FormerNSStations/code);
+		attribute<string> label    := union_data(., Read_NS_Stations_SHP/lang[Trainstations_Map/org_rel], FormerNSStations/label);
+		attribute<bool>   IsIC     := union_data(., Read_NS_Stations_SHP/type_code[Trainstations_Map/org_rel] == 'IC', const(false, FormerNSStations));
+		
+		attribute<uq>     uq_rel   := rlookup(geometry, uq/geometry);
+		unit<uint32> uq := unique(geometry)
+		{
+			attribute<rdc>    geometry := values;
+			attribute<string> label    := ../label[invert(uq_rel)];
+			attribute<string> code     := ../code[invert(uq_rel)];
+			
+			unit<uint32> doubledpoints := combine(uq, uq)
+			, dialogtype = "map", dialogdata = "origin"
+			{
+				attribute<rdc>    origin      := ../geometry[first_rel];
+				attribute<rdc>    destination := ../geometry[second_rel];
+				attribute<m>      dist        := value(dist(origin, destination),m);
+				attribute<string> org_code    := ../code[first_rel];
+				attribute<string> dst_code    := ../code[second_rel];
+			}
+			
+			unit<uint32> NS_short_stations := select_with_org_rel(doubledpoints/dist <= 10000[m] && doubledpoints/dist > 0[m] )
+			{
+				attribute<rdc>    geometry := org_rel -> origin;
+				attribute<m>      dist     := org_rel -> dist;
+				attribute<string> code     := org_rel -> org_code;
+				
+			}
+		}
+	}
+	
+	unit<uint32> OV_Fiets_Stations
+	:	StorageName     = "='%NetworkModel_dir%/Infrastructuur/' + ModelParameters/Impl/OVFiets_File"
+	,	StorageType     = "gdal.vect"
+	,	StorageReadOnly = "True"
+	,	Descr           = "The OV-fiets rental locations of the analysis moment, from the file of ModelParameters/Impl/OVFiets_File, with the points of OV_Fiets_Repairs."
+	{
+		attribute<rdc>              geometry_delivered := point_yx(float64(y), float64(x), rdc), Descr = "The point as geocoded in the delivered file.";
+		attribute<OV_Fiets_Repairs> Repair_rel         := rlookup(naam, OV_Fiets_Repairs/name);
+		attribute<rdc>              geometry           := IsDefined(Repair_rel) ? OV_Fiets_Repairs/geometry[Repair_rel] : geometry_delivered, Descr = "The point of the location: the station point of OV_Fiets_Repairs where the delivered point is wrong, else the delivered point.";
+		attribute<string>           label              := naam;
+	}
+	unit<uint32> OV_Fiets_Repairs
+	:	StorageName     = "%ProjDir%/Data/OVFiets/OVFiets_location_repairs.csv"
+	,	StorageType     = "gdal.vect"
+	,	StorageReadOnly = "True"
+	,	Descr           = "OV-fiets locations whose geocoded address lies more than 350 m from their station, through an error in the address of the list; they get the station point of the NS station in station_code, as in both lists of 2023 and 2025."
+	,	Source          = "Object Vision, from the BAG of 1 January 2025 and the NS station file of 1 March 2023."
+	{
+		attribute<Trainstations> Trainstations_rel := rlookup(lowercase(station_code), lowercase(Trainstations/code)), IntegrityCheck = "IsDefined(this)";
+		attribute<rdc>           geometry          := Trainstations/geometry[Trainstations_rel];
+	}
+	// The transfer time per station from the IFF timetable of NS: stations.dat from ns-latest.zip of NDOV Loket, as a csv with a header
+	// next to the zip (code, overstaptijd and max_overstaptijd in minutes, land, x, y, naam). Its code is that of OVprijzen/NS/NS_Stations,
+	// so it reaches the GTFS stops through their NS_Stations_rel.
+	unit<uint32> IFF_Stations
+	:	StorageName     = "='%NetworkModel_dir%/Infrastructuur/IFF/' + ModelParameters/IFF_file_date + '/stations.csv'"
+	,	StorageType     = "gdal.vect"
+	,	StorageReadOnly = "True"
+	,	URL             = "https://data.ndovloket.nl/ns/ns-latest.zip"
+	,	Descr           = "The stations of the IFF timetable of NS with their transfer time."
+	,	Source          = "IFF timetable of NS from NDOV Loket (ns-latest.zip, stations.dat); delivery of 13-10-2026, valid from 12-10-2026 to 12-12-2026."
+	{
+		attribute<string> code_l           := lowercase(code);
+		attribute<Time>   TransferTime_rel := value(uint32(overstaptijd) * 60, Time), Descr = "The transfer time of the station (changetime in stations.dat).";
+	}
+		
+}
+

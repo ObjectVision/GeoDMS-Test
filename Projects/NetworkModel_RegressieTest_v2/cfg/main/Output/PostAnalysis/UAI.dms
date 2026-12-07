@@ -1,0 +1,194 @@
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+//
+// Network-based Urban Attractivity Index (UAI) for RSopen, which notes that the UAI uses straight-line
+// distance instead of network distance.
+//
+// The UAI in RSopen (BaseData/Suitabilities/Wonen/UrbanAttractivityIndex/R_5000m_AbsWeight) is the sum of the normalised potentials of
+// retail, assembly and lodging, and monumental buildings (buildings with a construction year up to 1900), with the kernel AbsWeight =
+// 1/distMatr^2, where distMatr is the SQUARED cell distance, so the weight is d^-4 with d in cells of 100 m. Facilities on the other side
+// of a canal, railway or motorway count there at straight-line distance. This container applies the same decay function to the WALKING
+// DISTANCE over the OSM walking network (including ferries), so that barriers have a realistic effect.
+//
+// - Origins: all 100 m cell centres in the Netherlands (perGridsize/size_100m/points).
+// - Destinations: 100 m cells with at least one facility object, from the BAG of 1 January of the year (SourceData/BAG_T), for all years
+//   2012 to 2025.
+// - Weight per OD pair: 1 within the own cell (up to 100 m), beyond that (100 m / network distance)^4, cut off at CutoffRadius. At 1500 m
+//   the weight is (0.1/1.5)^4 = 2e-5; what lies farther away no longer contributes, hence the cut-off.
+// - The walking network follows ModelParameters/AnalysisMoment (OSM vintage). There is deliberately ONE network for all BAG years, so
+//   that differences between years come from the BAG alone (there is no usable OSM extract of 2012 anyway).
+// - Output per year: three raw potential tifs (so that RSopen can normalise over its own study area), the composite UAI, and the UAI
+//   normalised to 0 to 1 (as R_5000m_AbsWeight).
+//
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+container UAI
+: Descr = "Network-based Urban Attractivity Index per BAG year, over the OSM walking network."
+{
+	parameter<km>      CutoffRadius       := 1.5[km] , Descr = "Maximum walking distance within which facilities count; at 1.5 km the weight is (0.1/1.5)^4 = 2e-5, so a larger value adds almost nothing but makes the OD matrix much larger.";
+	parameter<km>      CellSize           := 0.1[km] , Descr = "Within this distance the weight is 1, as in the AbsWeight kernel of RSopen, where the own cell and the cells at a distance of one cell have weight 1.";
+	parameter<int16>   Monumental_FirstYear := 1000s    , Descr = "Lowest construction year of a monumental building, as Monumentaal_Per_AllocDomain in RSopen.";
+	parameter<int16>   Monumental_LastYear  := 1900s    , Descr = "Highest construction year of a monumental building, as Monumentaal_Per_AllocDomain in RSopen.";
+	parameter<float32> DecayPower         := 4f      , Descr = "Exponent of the distance decay: AbsWeight in RSopen is 1/distMatr^2 with distMatr the squared cell distance, so the weight is d^-4.";
+
+	unit<uint32> Years : nrofrows = 14
+	, Descr = "The years of the UAI, each with the BAG of 1 January."
+	{
+		attribute<uint32> year := id(.) + 2012;
+		attribute<string> name := 'Y'+string(year);
+	}
+
+	container          PerYear            := for_each_ne(Years/name, 'UAI_Year_T('+quote(string(Years/year))+')');
+
+	parameter<string>  Generate_All_Years := 'Ready' , ExplicitSuppliers = "=asList('PerYear/'+Years/name+'/Export/Generate', ';')"
+	, Descr = "Writes the tifs of all years; PerYear/Y<year>/Export/Generate writes a single year.";
+
+	Template UAI_Year_T : Descr = "The UAI of one BAG year: the BAG objects, the counts per cell, the walking distances over the network, the potentials and the tifs."
+	{
+		parameter<string> year;
+		///
+		parameter<string> BAG_date    := year + '0101', Descr = "1 January of the year, the date of the BAG.";
+
+		unit<spoint>      grid        := Geography/rdc_100m;
+
+		container BAG
+		: Descr = "The BAG parts needed for the year: the BAG on 1 January of the year from SourceData/BAG_T, and from it the vbo's and buildings that the UAI counts."
+		{
+			container    import := /SourceData/BAG_T(BAG_date), Descr = "The BAG on 1 January of the year.";
+
+			unit<uint32> vbo := import/VBOs/src
+			{
+				attribute<bool>     IsRetail          := import/VBOs/src/VBO_selection && import/VBOs/src/gebruiksdoelen/winkel;
+				attribute<bool>     IsAssemblyLodging := import/VBOs/src/VBO_selection && (import/VBOs/src/gebruiksdoelen/bijeenkomst || import/VBOs/src/gebruiksdoelen/logies);
+				attribute<import/Panden/pand> pand_rel_InStock := import/VBOs/src/VBO_selection ? import/VBOs/src/pand_rel : (0/0)[import/Panden/pand];
+				attribute<rdc_100m> rdc_100m_rel      := import/VBOs/src/geometry[rdc_100m];
+			}
+
+			unit<uint32> pand := import/Panden/pand, Descr = "The buildings in the stock (SourceData/BAG_T, Pand_selection_condition)."
+			{
+				attribute<int16>    bouwjaar     := import/Panden/import/oorspronkelijkBouwjaar[import/Panden/pand/store_rel];
+				attribute<uint32>   nr_vbo       := pcount(vbo/pand_rel_InStock), Descr = "Number of vbo's in stock in the building, as pand/met_vbo in RSopen.";
+				attribute<bool>     IsMonumental := nr_vbo > 0 && bouwjaar >= Monumental_FirstYear && bouwjaar <= Monumental_LastYear
+				, Descr = "A monumental building is a building in stock with a vbo and a construction year from Monumental_FirstYear to Monumental_LastYear, as Monumentaal_Per_AllocDomain in RSopen (SourceData/Vastgoed/BAG.dms).";
+
+				attribute<rdc>      centroid     := centroid_or_mid(import/Panden/import/geometry[import/Panden/pand/store_rel][rdc]);
+				attribute<rdc_100m> rdc_100m_rel := centroid[rdc_100m];
+			}
+		}
+
+		container Counts
+		: Descr = "Number of facility objects per 100 m cell, per UAI component."
+		{
+			attribute<float32> Retail          (rdc_100m) := sum(float32(BAG/vbo/IsRetail),          BAG/vbo/rdc_100m_rel);
+			attribute<float32> AssemblyLodging (rdc_100m) := sum(float32(BAG/vbo/IsAssemblyLodging), BAG/vbo/rdc_100m_rel);
+			attribute<float32> Monumental      (rdc_100m) := sum(float32(BAG/pand/IsMonumental),     BAG/pand/rdc_100m_rel);
+		}
+
+		unit<uint32> FacilityCells := select_with_org_rel(Counts/Retail > 0f || Counts/AssemblyLodging > 0f || Counts/Monumental > 0f)
+		, Descr = "Destinations of the network search: all 100 m cells with at least one facility object, with the counts as weights."
+		{
+			attribute<rdc>     geometry        := grid/point[org_rel];
+			attribute<float32> Retail          := Counts/Retail[org_rel];
+			attribute<float32> AssemblyLodging := Counts/AssemblyLodging[org_rel];
+			attribute<float32> Monumental      := Counts/Monumental[org_rel];
+		}
+
+		container Diagnostics
+		: Descr = "Sanity checks per year that need no network or route search, so they are cheap to calculate."
+		{
+			parameter<uint32>  nr_vbo                      := #BAG/vbo;
+			parameter<uint32>  nr_buildings                := #BAG/import/Panden/src;
+			parameter<float32> nr_retail_objects           := sum(Counts/Retail);
+			parameter<float32> nr_assembly_lodging_objects := sum(Counts/AssemblyLodging);
+			parameter<float32> nr_monumental_buildings     := sum(Counts/Monumental);
+			parameter<uint32>  nr_facility_cells           := #FacilityCells;
+
+			unit<uint32> Log : nrofrows = 1
+			, StorageName = "= '%LocalDataProjDir%/Output/UAI/UAI_diagnostics_'+year+'.csv'"
+			, StorageType = "gdalwrite.vect"
+			, Descr = "Writes the sanity checks to a csv, as a record of every generation."
+			{
+				attribute<string>  BAG_year                    (.) := const(year, ., string);
+				attribute<uint32>  nr_vbo                      (.) := const(../nr_vbo, .);
+				attribute<uint32>  nr_buildings                (.) := const(../nr_buildings, .);
+				attribute<float32> nr_retail_objects           (.) := const(../nr_retail_objects, .);
+				attribute<float32> nr_assembly_lodging_objects (.) := const(../nr_assembly_lodging_objects, .);
+				attribute<float32> nr_monumental_buildings     (.) := const(../nr_monumental_buildings, .);
+				attribute<uint32>  nr_facility_cells           (.) := const(../nr_facility_cells, .);
+			}
+		}
+
+		unit<uint32>      Origins     := Geography/perGridsize/size_100m/points
+		, Descr = "All 100 m cell centres in the Netherlands, including cells without buildings, because RSopen needs a UAI value in every AllocDomain cell.";
+
+		container         WalkNetwork := Templates/CreateNetwork_Efficient_T(Origins, FacilityCells, SourceData/Infrastructure/OSM/Network_Walking, 'Walking', FALSE)
+		, Descr = "The OSM walking network, with ferries and without motorways, with the origins and the facility cells connected to it.";
+
+		unit<uint32> LinkSet := WalkNetwork/CreateMoreEfficientNetwork/FinalLinkSet
+		{
+			attribute<km> WalkLength := LinkSet/Distance_per_ImpedanceType/max_walking;
+		}
+		unit<uint32>      NodeSet     := WalkNetwork/CreateMoreEfficientNetwork/FinalNodeSet;
+
+		unit<uint64> OD :=
+			impedance_matrix_od64('bidirectional;startPoint(Node_rel);endPoint(Node_rel);cut(OrgZone_max_imp);od:impedance,OrgZone_rel,DstZone_rel'
+				, LinkSet/WalkLength
+				, LinkSet/F1
+				, LinkSet/F2
+				, NodeSet/OrgNode_rel
+				, NodeSet/DestNode_rel
+				, CutoffRadius
+			)
+		, Descr = "All pairs of origin and facility cell within CutoffRadius, with the walking distance over the network."
+		{
+			attribute<km>            impedance;
+			attribute<Origins>       OrgZone_rel;
+			attribute<FacilityCells> DstZone_rel;
+
+			attribute<float32>       weight      := impedance <= CellSize ? 1f : float32(CellSize / impedance)^DecayPower
+			, Descr = "Distance decay as AbsWeight in RSopen: weight 1 within the own cell, beyond that (100 m / d)^4.";
+		}
+
+		container Potentials
+		: Descr = "Network potential per origin cell: the sum over the facility cells of the number of objects times the distance weight."
+		{
+			attribute<float32> Retail          (Origins) := sum(OD/weight * FacilityCells/Retail[OD/DstZone_rel],      OD/OrgZone_rel);
+			attribute<float32> AssemblyLodging (Origins) := sum(OD/weight * FacilityCells/AssemblyLodging[OD/DstZone_rel], OD/OrgZone_rel);
+			attribute<float32> Monumental      (Origins) := sum(OD/weight * FacilityCells/Monumental[OD/DstZone_rel],       OD/OrgZone_rel);
+
+			parameter<float32> Max_Retail                := max(Retail), Descr = "Maximum in the Netherlands, for the normalisation.";
+			parameter<float32> Max_AssemblyLodging       := max(AssemblyLodging);
+			parameter<float32> Max_Monumental            := max(Monumental);
+
+			attribute<float32> UAI             (Origins) := (Retail / Max_Retail + AssemblyLodging / Max_AssemblyLodging + Monumental / Max_Monumental) / 3f
+			, Descr = "The mean of the three normalised potentials, between 0 and 1, as R_5000m_AbsWeight in RSopen.";
+
+			parameter<float32> Max_UAI                   := max(UAI);
+			attribute<float32> UAI_scaled      (Origins) := UAI / Max_UAI
+			, Descr = "UAI rescaled to a national maximum of 1, the convention of the existing UAI_2021.tif; since the maximum differs per year, compare years with the unscaled UAI or the raw potentials.";
+		}
+
+		container PerGrid : Descr = "The potentials and the UAI on the 100 m grid, 0 outside the origins."
+		{
+			attribute<Origins> Origin_rel      (rdc_100m) := invert(Origins/rdc_100m_rel);
+
+			attribute<float32> Retail          (rdc_100m) := MakeDefined(Potentials/Retail[Origin_rel],      0f);
+			attribute<float32> AssemblyLodging (rdc_100m) := MakeDefined(Potentials/AssemblyLodging[Origin_rel], 0f);
+			attribute<float32> Monumental      (rdc_100m) := MakeDefined(Potentials/Monumental[Origin_rel],       0f);
+			attribute<float32> UAI             (rdc_100m) := MakeDefined(Potentials/UAI[Origin_rel],               0f);
+			attribute<float32> UAI_scaled      (rdc_100m) := MakeDefined(Potentials/UAI_scaled[Origin_rel],     0f);
+		}
+
+		container Export : Descr = "The five tifs of the year in %LocalDataProjDir%/Output/UAI."
+		{
+			parameter<string>  OutDir                               := '%LocalDataProjDir%/Output/UAI';
+
+			attribute<float32> Potential_Retail          (rdc_100m) := PerGrid/Retail          , StorageName = "= OutDir+'/UAI_netwerk_potentiaal_detailhandel_'+year+'.tif'",      StorageType = "gdalwrite.grid";
+			attribute<float32> Potential_AssemblyLodging (rdc_100m) := PerGrid/AssemblyLodging , StorageName = "= OutDir+'/UAI_netwerk_potentiaal_bijeenkomstlogies_'+year+'.tif'", StorageType = "gdalwrite.grid";
+			attribute<float32> Potential_Monumental      (rdc_100m) := PerGrid/Monumental      , StorageName = "= OutDir+'/UAI_netwerk_potentiaal_monumentaal_'+year+'.tif'",       StorageType = "gdalwrite.grid";
+			attribute<float32> UAI_network               (rdc_100m) := PerGrid/UAI             , StorageName = "= OutDir+'/UAI_netwerk_'+year+'.tif'",                              StorageType = "gdalwrite.grid";
+			attribute<float32> UAI_network_scaled        (rdc_100m) := PerGrid/UAI_scaled      , StorageName = "= OutDir+'/UAI_netwerk_geschaald_'+year+'.tif'",                    StorageType = "gdalwrite.grid";
+
+			parameter<string>  Generate                             := 'Ready'                 , ExplicitSuppliers = "Potential_Retail;Potential_AssemblyLodging;Potential_Monumental;UAI_network;UAI_network_scaled", Descr = "Writes the five tifs of the year.";
+		}
+	}
+}

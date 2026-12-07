@@ -45,6 +45,7 @@ _HEAVY_L_SKIP_NOTE = {
 # Tests that full.py only adds from some GeoDMS version on, because their config demands it.
 # Mirrored here (keep in sync with full.py) so the report can explain the empty older cells.
 _MIN_VERSION_NOTE = {
+    "t406": ((20, 28, 0), "not run on this build: the config demands GeoDMS 20.28 or newer (older builds need more memory in pareto_optimal_eps)"),
     "t643": ((20, 29, 0), "not run on this build: the MMD stores of the RSopen v2026.12 source data have the form of GeoDMS 20.29 (data files with the extension .mmddata), which older builds cannot read"),
 }
 
@@ -513,6 +514,33 @@ TEST_DESCRIPTIONS = {
     "t405_2_2": "NetworkModel PBL: indicator comparison of the no-fence run.",
     "t405_3": "NetworkModel PBL, step 2.2: tiled model run with fence.",
     "t405_3_2": "NetworkModel PBL: indicator comparison of the fenced run.",
+    "t406": "Network model for the Wijk areas of one province: the source caches, legs, chains and car caches, the outputs of six components and seven merges with their counts, then the measurement of the OD pairs.",
+    "t406_1_1": "Network model: the OSM network cache.",
+    "t406_1_2": "Network model: the GTFS cache of the analysis day.",
+    "t406_2": "Network model: the walking and cycling legs from the origins to the stops and from the stops to the destinations.",
+    "t406_3": "Network model: the public transport chains of the stops that the origins reach, in stop blocks.",
+    "t406_4": "Network model: the car caches per departure moment.",
+    "t406_5_1": "Network model: the output of the direct walking trip (WW).",
+    "t406_5_2": "Network model: the output of the direct cycling trip (CC).",
+    "t406_5_3": "Network model: the output of the direct car trip (Car).",
+    "t406_5_4": "Network model: the output of walking, public transport and walking (W_PT_W).",
+    "t406_5_5": "Network model: the output of cycling to a rail or metro stop, public transport and walking (Crm_PT_W).",
+    "t406_5_6": "Network model: the output of cycling to a rail or metro stop, public transport and the OV-fiets (Crm_PT_ovfC).",
+    "t406_6_1": "Network model: the merge of WW and W_PT_W.",
+    "t406_6_2": "Network model: the merge of WW, CC, W_PT_W and Crm_PT_W.",
+    "t406_6_3": "Network model: the merge of the car alone (Auto).",
+    "t406_6_4": "Network model: the merge of WW, W_PT_W and Car.",
+    "t406_6_5": "Network model: the merge of WW, CC, W_PT_W, Crm_PT_W and Car.",
+    "t406_6_6": "Network model: the merge of WW, CC, W_PT_W and Crm_PT_ovfC.",
+    "t406_6_7": "Network model: the merge of WW, CC, W_PT_W, Crm_PT_ovfC and Car.",
+    "t406_7_1": "Network model: the counts over all origin blocks of the merge of WW and W_PT_W.",
+    "t406_7_2": "Network model: the counts over all origin blocks of the merge of WW, CC, W_PT_W and Crm_PT_W.",
+    "t406_7_3": "Network model: the counts over all origin blocks of the merge of the car alone (Auto).",
+    "t406_7_4": "Network model: the counts over all origin blocks of the merge of WW, W_PT_W and Car.",
+    "t406_7_5": "Network model: the counts over all origin blocks of the merge of WW, CC, W_PT_W, Crm_PT_W and Car.",
+    "t406_7_6": "Network model: the counts over all origin blocks of the merge of WW, CC, W_PT_W and Crm_PT_ovfC.",
+    "t406_7_7": "Network model: the counts over all origin blocks of the merge of WW, CC, W_PT_W, Crm_PT_ovfC and Car.",
+    "t406_8": "Network model: the measurement of the rows and the unique OD pairs of every output, and of the size of the run.",
     "t410": "NetworkModel EU: indicator results.",
     "t611": "Land Use Scanner demo: compare allocation results.",
     "t641": "RSopen 2025 H2: generate the base data, then the land-use allocation for target year 2050 with its indicators.",
@@ -1664,7 +1692,7 @@ def get_table_header_row(summary_row:list) -> str:
 # more than one test gets a row of its own above its steps, with the sum of the steps per version.
 # The list holds the chains of RSopen and the network model; other tests with more than one row to a
 # number, like t810 with its indicator row, keep their rows as they are.
-_GROUPED_MODELS = ("t405", "t641", "t643")
+_GROUPED_MODELS = ("t405", "t406", "t641", "t643")
 _GROUP_SEVERITY = {"ok": 0, "warn": 1, "timeout": 2, "fail": 3}   # css class of a verdict -> how bad; the worst step decides
 _GROUP_KEY_LINES = 4   # lines of the last step's measurement shown in the model row
 

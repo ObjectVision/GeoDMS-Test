@@ -1,0 +1,518 @@
+container Classifications: Using = "Units"
+{
+	unit<uint32> Transfer_Directions : NrOfRows = 5
+	{
+		attribute<string> Label    : ['Top', 'Right', 'Bottom', 'Left', 'Centre'];
+		attribute<int16>  row      : [0,1,0,-1,0];
+		attribute<int16>  col      : [1,0,-1,0,0];
+		attribute<spoint> geometry := point_xy(row, col, spoint);
+	}
+	
+	container Chains
+	{
+		parameter<uint16> max_Chains     := ModelParameters/Max_transfers + 1w;
+		
+		unit<uint16> Chain_range := range(0w, ModelParameters/Max_transfers)
+		{
+			attribute<string> name      := 'r'+string(id(.)+1w);
+			attribute<string> prev_name := MakeDefined(name[sub_or_null(id(.),1w)]+'/Result','FareGroup');
+		}
+		
+		unit<uint16> FareGroup := range(0w, 2w)
+		{
+			attribute<string> name          : ['R', 'L'];
+			attribute<string> left          := name;
+			attribute<string> right         := const('', .);
+			attribute<string> transfer_name := const('xxx', .);
+		}
+
+		container Generate_Chain_Range :=
+			for_each_ne(
+				Chain_range/name
+				, 'Chain_T('+Chain_range/prev_name+')'
+			)
+		{
+			container r0
+			{
+				unit<uint16> Result := FareGroup;
+			}
+		}
+		
+		Template Chain_T
+		{
+			unit<uint16> Prev;
+			///
+			unit<uint16> Result := combine_uint16(Prev, FareGroup), Descr = "*"
+			{
+				attribute<string> name := Prev/name[first_rel] + FareGroup/Name[second_rel];
+			}
+		}
+		
+		unit<uint16> Chain := ='union_unit_uint16(FareGroup, '+asList('Generate_Chain_Range/'+Chain_range/name+'/Result', ',')+')'
+		{
+			attribute<string> name                 := ='union_data(.,FareGroup/name, '+asList('Generate_Chain_Range/'+Chain_range/name+'/Result/name', ',')+')';
+			attribute<string> label                := name;
+			attribute<uint32> chain_breakpoint_pos := strlen(name) <= 2 ? 1 : sub_or_null(strlen(name),1); // from the left
+			
+			attribute<string> left                 := left(name, chain_breakpoint_pos);
+			attribute<string> right                := right(name, strlen(name) - chain_breakpoint_pos);
+			attribute<string> transfer_name        := 'Transfers_'+right(left, 1)+'_'+left(right, 1);
+			
+			attribute<uint32> pos_first_R          := strpos(name, 'R');
+		}
+		
+		unit<uint16>      ToBeCalculated := Chain , Descr = "All chains needed to build longer chains or to choose journeys from.";
+		unit<uint16>      Allowed        := Chain , Descr = "All chains, the same set as ToBeCalculated; the chain cache unites their results (PublicTransport_Prep/Allowed_Chains).";
+	}
+	
+	
+	unit<uint8> TimeInvariantTypes := combine_uint8(TimeInvariant_ConnectionTypes, TimeInvariant_Modes)
+	{
+		attribute<string> ConnectionType := TimeInvariant_ConnectionTypes/name[first_rel];
+		attribute<string> Mode           := TimeInvariant_Modes/Name[second_rel];
+		attribute<string> Mode_abbrev    := TimeInvariant_Modes/Name_abbrev[second_rel];
+		attribute<string> NetworkType    := TimeInvariant_Modes/NetworkType[second_rel];
+		attribute<string> OriginSet      := TimeInvariant_ConnectionTypes/OriginSet[first_rel];
+		attribute<string> DestinationSet := TimeInvariant_ConnectionTypes/DestinationSet[first_rel];
+		attribute<string> VN_Transport   := TimeInvariant_ConnectionTypes/VN_Transport[first_rel];
+		attribute<string> StopClass      := TimeInvariant_ConnectionTypes/StopClass[first_rel];
+		attribute<string> Label          := ConnectionType + '_' + Mode;
+		attribute<string> Name           := AsItemName(label);
+		attribute<string> Name_short     := ConnectionType + '_' + Mode_abbrev;
+		attribute<GTFS_Modes/Selection> Mode_rel := rlookup(Mode_Abbrev, GTFS_Modes/Selection/name_abbr);
+		attribute<string> Code           := VN_Transport == 'V' ? Mode_abbrev + StopClass : StopClass + Mode_abbrev
+		,	Descr = "The code of the type in ModeUsed and in the names of the components, the mode and then the stop class for a pre-transport type (Crm) or the other way round for a post-transport type (ovfC), without an underscore, so that ModeUsed <pre>_<rides>_<post> splits at its two underscores.";
+		attribute<bool>   IsOVfiets      := StopClass == 'ovf';
+		attribute<bool>   NeedsOwnBike   := Mode_abbrev == 'C' && NOT(IsOVfiets), Descr = "Does this leg need an own bike: yes for cycling, also in the PostTransport with an own bike at the last stop, except with a rented OV-fiets.";
+		attribute<min_f>  MaxTime        := ='union_data(.,'+asList('ModelParameters/' + (Mode == 'Walking' && ConnectionType != 'Org2Stops' && ConnectionType != 'Stops2Dest' ? 'Advanced/' : '') + 'Max'+Mode+'Time_'+ConnectionType, ',')+')';
+
+		// The settings of a pre- or post-transport type in the signature of the output of the public transport components that use it:
+		// the network (Impl/WalkingNetwork_Tag, CyclingNetwork_Tag), the maximum time of its base set and its own, the start, parking and
+		// penalty times of a cycling leg, and its price per minute, or for the OV-fiets the rent and the search distance to the stops. The rent
+		// always counts in Price; with Advanced/IncludeCyclingCostsInPrice off, when the other costs of cycling do not, '-inprice' says so.
+		// The legs are calculated once per base set, and these settings are applied when they are read (PublicTransport_Prep/Legs).
+		attribute<min_f>    BaseMaxTime        := NetworkType == 'Walking' ? (VN_Transport == 'V' ? /ModelParameters/MaxWalkingTime_Org2Stops : /ModelParameters/MaxWalkingTime_Stops2Dest) : (VN_Transport == 'V' ? /ModelParameters/MaxCyclingTime_Org2Stops : /ModelParameters/MaxCyclingTime_Stops2Dest), Descr = "The maximum time of the base set from which the legs of this type are selected.";
+		attribute<euro_min> TimeCosts          := NetworkType == 'Walking' ? (VN_Transport == 'V' ? /ModelParameters/PreTransport_Walking_Time_Costs : /ModelParameters/PostTransport_Walking_Time_Costs) : (VN_Transport == 'V' ? /ModelParameters/PreTransport_Cycling_Time_Costs : /ModelParameters/PostTransport_Cycling_Time_Costs), Descr = "The price per minute of a leg of this type; not for the OV-fiets, which costs OVFiets_RentalPrice.";
+		attribute<string>   OutputSignatureTag := Name_short + '-' + (NetworkType == 'Walking' ? /ModelParameters/Impl/WalkingNetwork_Tag : /ModelParameters/Impl/CyclingNetwork_Tag)
+		                                          + '-base' + string(BaseMaxTime) + 'min-max' + string(MaxTime) + 'min'
+		                                          + (NetworkType == 'Cycling' ? '-start' + string(/ModelParameters/Cycling_StartTime) + 'min' + (VN_Transport == 'V' ? '-pen' + string(/ModelParameters/Advanced/Cycling_PreTransport_Penalty) + 'min-ic' + string(/ModelParameters/Cycling_ParkingTime_IC_Station) + 'min' : '') : '')
+		                                          + (IsOVfiets ? '-rent' + string(/ModelParameters/OVFiets_RentalPrice) + 'eur' + (/ModelParameters/Advanced/IncludeCyclingCostsInPrice ? '' : '-inprice') + /ModelParameters/Impl/OVFiets_StopsTag : '-cost' + string(TimeCosts) + 'eurmin')
+		,	Descr = "The settings of this type in the signature of the output (NetworkSetup/GenerateOutput/CompOutput_T).";
+
+		container         V              := for_each_nedv(Name, String(ID(.))+'[..]', void, .);
+	}
+	
+	unit<uint32> TimeInvariant_ConnectionTypes : NrOfRows = 9
+	, Descr = "The stop sets of the pre- and post-transport, with their stop class in lower case, so that a code (TimeInvariantTypes/Code) cannot be read as the mode letters of a chain: rmt rail, metro and tram, rm rail and metro, r train station, ovf OV-fiets."
+	{
+		unit<uint32> Matrix := Range(uint32, 0, nrAttr*#.)
+		{
+			attribute<string> Values :
+			[
+			//from      , to            , V/N, StopClass
+			'Org'       , 'Stops'       ,'V', '',
+			'Stops'     , 'Dest'        ,'N', '',
+			'Org'       , 'RMT_Stops'   ,'V', 'rmt', //RMT_Stops=Rail+Metro+Tram
+			'Org'       , 'RM_Stops'    ,'V', 'rm',  //RM_Stops=Rail+Metro
+			'OVF_Stops' , 'Dest'        ,'N', 'ovf', //OVF_Stops=OV-fiets stops
+			'RMT_Stops' , 'Dest'        ,'N', 'rmt', //RMT_Stops=Rail+Metro+Tram
+			'RM_Stops'  , 'Dest'        ,'N', 'rm',  //RM_Stops=Rail+Metro, post-transport rmC
+			'Org'       , 'R_Stops'     ,'V', 'r',   //R_Stops=every train station
+			'R_Stops'   , 'Dest'        ,'N', 'r'    //R_Stops=every train station, post-transport rC
+			];
+		}
+		
+		
+		attribute<string> OriginSet      := Matrix/Values[value(id(.)* nrAttr + 0, Matrix)];
+		attribute<string> DestinationSet := Matrix/Values[value(id(.)* nrAttr + 1, Matrix)];
+		attribute<string> VN_Transport   := Matrix/Values[value(id(.)* nrAttr + 2, Matrix)];
+		attribute<string> StopClass      := Matrix/Values[value(id(.)* nrAttr + 3, Matrix)];
+		attribute<string> Label          := OriginSet + '2' + DestinationSet;
+		attribute<string> Name           := AsItemName(label);
+		parameter<uint32> nrAttr         := 4;
+	}
+	
+	
+	
+	unit<uint8> TimeInvariant_Modes : NrOfRows = 2
+	{
+		attribute<string> Label       : ['Walking', 'Cycling'];
+		attribute<string> Name_abbrev : ['W','C'];
+		attribute<string> Name        := AsItemName(label);
+		attribute<string> NetworkType : ['Walking', 'Cycling'];
+	}
+	
+	unit<uint8> VN_ModeClasses := union_unit_uint8(/ModelParameters/Impl/PT_PreTransport_Types,/ModelParameters/Impl/PT_PostTransport_Types)
+	{
+		attribute<string> name         := union_data(., ModelParameters/Impl/PT_PreTransport_Types/ExportName, ModelParameters/Impl/PT_PostTransport_Types/ExportName);
+		attribute<TimeInvariantTypes> TimeInvariantTypes_rel := union_data(., ModelParameters/Impl/PT_PreTransport_Types/TimeInvariantTypes_rel, ModelParameters/Impl/PT_PostTransport_Types/TimeInvariantTypes_rel);
+		attribute<bool>   NeedsBike    := TimeInvariantTypes/NeedsOwnBike[TimeInvariantTypes_rel];
+		attribute<bool>   IsOVfiets    := TimeInvariantTypes/IsOVfiets[TimeInvariantTypes_rel];
+		attribute<uq>     uq_rel       := rlookup(name, uq/values);
+
+		unit<uint8> uq := unique_uint8(name)
+		{
+			attribute<string> name      := values;
+			attribute<string> label     := values;
+			attribute<bool>   NeedsBike := any(VN_ModeClasses/NeedsBike, VN_ModeClasses/uq_rel), Descr = "Does a pre- or post-transport leg of this class need an own bike?";
+			attribute<bool>   IsOVfiets := any(VN_ModeClasses/IsOVfiets, VN_ModeClasses/uq_rel), Descr = "Is a post-transport leg of this class the rented OV-fiets, whose rent always counts in Price?";
+		}
+		parameter<bool>   AnyNeedsBike := any(uq/NeedsBike), Descr = "Does any of the pre- or post-transport types need an own bike; if not, no public transport chain needs a bike.";
+	}
+
+	// COMPONENTS: a component is a direct trip (WW, CC or Car) or a public transport journey <pre-transport>_PT_<post-transport>,
+	// with a type from PreTransportTypes and one from PostTransportTypes; every combination exists. The switches of the variant in
+	// ModelParameters (PreTransport, PostTransport, DirectWalking, DirectCycling, DirectCar) select the components (Selected), and a
+	// GeoDmsRun step calculates one of them (Impl/ComponentName). Merging is not a component but a step that merges the selected
+	// components on ModelParameters/MergeCriteria.
+	unit<uint8> PreTransportTypes : nrofrows = 5
+	, Descr = "The pre-transport types of the public transport components: walking to every stop (W), cycling to every stop (C), to a rail or metro stop (Crm), to a rail, metro or tram stop (Crmt) or to every train station (Cr)."
+	{
+		attribute<string> name             : ['Org2Stops_Walking', 'Org2Stops_Cycling', 'Org2RM_Stops_Cycling', 'Org2RMT_Stops_Cycling', 'Org2R_Stops_Cycling'], IntegrityCheck = "IsDefined(rlookup(this, /Classifications/TimeInvariantTypes/name))";
+		attribute<uint32> BlocksPerPortion : [50, 50, 50, 50, 50], Descr = "Origin blocks per GeoDmsRun in the output step (batch/WriteOutputBlocks.ps1) of the public transport components with this pre-transport: every portion reads the chain cache again, and memory is freed only between portions; 0 puts all blocks in one portion.";
+		attribute</Classifications/TimeInvariantTypes> TimeInvariantTypes_rel := rlookup(name, /Classifications/TimeInvariantTypes/name);
+		attribute<string> code             := /Classifications/TimeInvariantTypes/Code[TimeInvariantTypes_rel], Descr = "W, C, Crm, Crmt or Cr, as in ModeUsed.";
+		attribute<bool>   Selected         := ='union_data(., ' + asList('/ModelParameters/PreTransport/' + name, ', ') + ')', Descr = "Is the type on in the variant (ModelParameters/PreTransport, a switch per name)?";
+	}
+	unit<uint8> PostTransportTypes : nrofrows = 6
+	, Descr = "The post-transport types of the public transport components: walking (W), cycling from every stop (C), from a rail or metro stop (rmC), from a rail, metro or tram stop (rmtC), the OV-fiets (ovfC) from a stop at an OV-fiets location, or cycling from every train station (rC, the stations of Cr)."
+	{
+		attribute<string> name : ['Stops2Dest_Walking', 'Stops2Dest_Cycling', 'RM_Stops2Dest_Cycling', 'RMT_Stops2Dest_Cycling', 'OVF_Stops2Dest_Cycling', 'R_Stops2Dest_Cycling'], IntegrityCheck = "IsDefined(rlookup(this, /Classifications/TimeInvariantTypes/name))";
+		attribute</Classifications/TimeInvariantTypes> TimeInvariantTypes_rel := rlookup(name, /Classifications/TimeInvariantTypes/name);
+		attribute<string> code := /Classifications/TimeInvariantTypes/Code[TimeInvariantTypes_rel], Descr = "W, C, rmC, rmtC, ovfC or rC, as in ModeUsed.";
+		attribute<bool>   Selected := ='union_data(., ' + asList('/ModelParameters/PostTransport/' + name, ', ') + ')', Descr = "Is the type on in the variant (ModelParameters/PostTransport, a switch per name)?";
+	}
+	unit<uint8> PT_Components := combine_uint8(PreTransportTypes, PostTransportTypes)
+	, Descr = "The public transport components: every combination of a pre- and a post-transport type."
+	{
+		attribute<string> name             := PreTransportTypes/code[first_rel] + '_PT_' + PostTransportTypes/code[second_rel];
+		attribute<string> PreTransport     := PreTransportTypes/name[first_rel];
+		attribute<string> PostTransport    := PostTransportTypes/name[second_rel];
+		attribute<uint32> BlocksPerPortion := PreTransportTypes/BlocksPerPortion[first_rel];
+		attribute<bool>   NeedsBike        := /Classifications/TimeInvariantTypes/NeedsOwnBike[PreTransportTypes/TimeInvariantTypes_rel[first_rel]] || /Classifications/TimeInvariantTypes/NeedsOwnBike[PostTransportTypes/TimeInvariantTypes_rel[second_rel]], Descr = "Does the component need an own bike, cycling in the pre-transport or in the post-transport other than the OV-fiets?";
+		attribute<bool>   UsesCycling      := /Classifications/TimeInvariantTypes/NetworkType[PreTransportTypes/TimeInvariantTypes_rel[first_rel]] == 'Cycling' || /Classifications/TimeInvariantTypes/NetworkType[PostTransportTypes/TimeInvariantTypes_rel[second_rel]] == 'Cycling', Descr = "Does the component use the cycling network, in pre- or post-transport, the OV-fiets included?";
+		attribute<bool>   Selected         := PreTransportTypes/Selected[first_rel] && PostTransportTypes/Selected[second_rel], Descr = "Is the component in the variant: are both its pre- and its post-transport type on?";
+	}
+	unit<uint8> DirectComponents : nrofrows = 3
+	, Descr = "The direct trips as components: WW walking, CC cycling and Car (AA in ModeUsed)."
+	{
+		attribute<string> name          : ['WW', 'CC', 'Car'];
+		attribute<bool>   DirectWalking : [TRUE, FALSE, FALSE];
+		attribute<bool>   DirectCycling : [FALSE, TRUE, FALSE];
+		attribute<bool>   DirectCar     : [FALSE, FALSE, TRUE];
+		attribute<string> NetworkType   : ['Walking', 'Cycling', 'Car'], Descr = "The mode of the trip, as TimeInvariantTypes/NetworkType names it for pre- and post-transport.";
+		attribute<string> ModeUsed      : ['WW', 'CC', 'AA'], Descr = "The trip in ModeUsed and in the signature of the output.";
+		attribute<uint32> BlocksPerPortion : [50, 50, 50], Descr = "Origin blocks per GeoDmsRun in the output step (batch/WriteOutputBlocks.ps1) of the direct trip.";
+		// one switch per element, in the order of name
+		attribute<bool>   Selected      := union_data(., /ModelParameters/DirectWalking, /ModelParameters/DirectCycling, /ModelParameters/DirectCar), Descr = "Is the direct trip in the variant (ModelParameters/DirectWalking, DirectCycling, DirectCar)?";
+	}
+	unit<uint8> Components := union_unit_uint8(DirectComponents, PT_Components)
+	, Descr = "All components, of which the switches of the variant select some (Selected): the direct trips and the public transport components."
+	{
+		attribute<string> name                      := union_data(., DirectComponents/name, PT_Components/name);
+		attribute<string> PreTransport              := union_data(., const('Org2Stops_Walking', DirectComponents), PT_Components/PreTransport), Descr = "The pre-transport type; not used for a direct trip.";
+		attribute<string> PostTransport             := union_data(., const('Stops2Dest_Walking', DirectComponents), PT_Components/PostTransport), Descr = "The post-transport type; not used for a direct trip.";
+		attribute<bool>   DirectWalking             := union_data(., DirectComponents/DirectWalking, const(FALSE, PT_Components));
+		attribute<bool>   DirectCycling             := union_data(., DirectComponents/DirectCycling, const(FALSE, PT_Components));
+		attribute<bool>   DirectCar                 := union_data(., DirectComponents/DirectCar, const(FALSE, PT_Components));
+		attribute<bool>   WithPT                    := union_data(., const(FALSE, DirectComponents), const(TRUE, PT_Components)), Descr = "Does the component use the public transport chains? Without them the final front reads only the direct trips and no chain cache is needed.";
+		attribute<bool>   UsesCycling               := union_data(., DirectComponents/DirectCycling, PT_Components/UsesCycling), Descr = "Does the component use the cycling network of CyclingNetwork, as CC and a public transport component with cycling in pre- or post-transport do, the OV-fiets included?";
+		attribute<string> OutputSuffix              := '_' + name + (UsesCycling ? /ModelParameters/Impl/CyclingNetwork_DirTag : ''), Descr = "Suffix after OutputLabel in the name of the output folder: _ and the component name, with _fb when the component cycles on the Fietsersbond network; merging finds the components by it.";
+		attribute<uint32> BlocksPerPortion          := union_data(., DirectComponents/BlocksPerPortion, PT_Components/BlocksPerPortion), Descr = "Origin blocks per GeoDmsRun in the output step: that of the direct trip (DirectComponents), or for a public transport component that of its pre-transport type.";
+		attribute<bool>   SingleDepartureMoment     := union_data(., const(TRUE, DirectComponents), const(FALSE, PT_Components)), Descr = "Does this component calculate one departure moment, that of the congestion moment of the part of the day, instead of four, as WW and CC that do not depend on it and Car with a cache per congestion moment?";
+		attribute<bool>   SingleDepartureMoment_Eff := SingleDepartureMoment && !(DirectCar && /ModelParameters/Impl/CarTimeDependent), Descr = "SingleDepartureMoment, except for the time-dependent car trip, whose departure moments really differ.";
+		attribute<bool>   TimeInvariant             := DirectWalking || DirectCycling, Descr = "Does the output not depend on the departure moment, as for WW and CC? Then neither the moment nor the part of the day is in its signature, folder or file names, so that every part of the day reads the same output.";
+		attribute<string> FileMoment                := TimeInvariant ? /ModelParameters/Impl/TimeInvariant_FileMoment : (SingleDepartureMoment_Eff ? /ModelParameters/Impl/SingleDepartureMoment_Shrt : ''), Descr = "The moment in the file names of a component with one file per block: Impl/TimeInvariant_FileMoment for TimeInvariant, the congestion moment for another component with one departure moment, and empty for a component with a file per departure moment.";
+		attribute<string> ExportClass               := union_data(., DirectComponents/name == 'Car' ? 'Car' : 'Direct', const('PT', PT_Components)), Descr = "The kind of columns of the parquet output of the component: Direct (WW, CC), Car or PT; merging reads them that way.";
+		attribute<bool>   NeedsCar                  := DirectCar, Descr = "Does the component need a car? Only Car.";
+		attribute<bool>   NeedsBike                 := union_data(., DirectComponents/DirectCycling, PT_Components/NeedsBike), Descr = "Does the component need an own bike: CC, and a public transport component with cycling in pre- or post-transport other than the OV-fiets?";
+		attribute<bool>   Selected                  := /ModelParameters/Impl/HasVariant ? IsDefined(strpos(/ModelParameters/Impl/Variant_Components, ',' + lowercase(name) + ',')) : union_data(., DirectComponents/Selected, PT_Components/Selected), Descr = "Is the component in the variant, so that batch/UpdateAll.cmd calculates it and the merge takes it along: named by the merge variant (ModelParameters/MergeVariants), or without one switched on in ModelParameters, group 2?";
+		attribute<string> PostCode                  := union_data(., const('', DirectComponents), PostTransportTypes/code[PT_Components/second_rel]), Descr = "The code of the post-transport type (W, C, rmC, rmtC, ovfC, rC); empty for a direct trip.";
+		attribute<string> PreCode                   := union_data(., const('', DirectComponents), PreTransportTypes/code[PT_Components/first_rel]), Descr = "The code of the pre-transport type (W, C, Crm, Crmt, Cr); empty for a direct trip.";
+		attribute<string> DirectCode                := union_data(., DirectComponents/ModeUsed, const('', PT_Components)), Descr = "The direct trip as WW, CC or AA; empty for a public transport component.";
+		// The mode of the pre-transport and the post-transport, by which the merge splits time, price and distance per mode, as the csv
+		// of a component does with V_mode_rel and N_mode_rel: a direct trip is its own pre-transport and has no post-transport, and the OV-fiets
+		// counts as cycling.
+		attribute<string> PreNetworkType            := union_data(., DirectComponents/NetworkType, TimeInvariantTypes/NetworkType[PreTransportTypes/TimeInvariantTypes_rel[PT_Components/first_rel]]), Descr = "The mode of the pre-transport, or of the direct trip: Walking, Cycling or Car.";
+		attribute<string> PostNetworkType           := union_data(., const('', DirectComponents), TimeInvariantTypes/NetworkType[PostTransportTypes/TimeInvariantTypes_rel[PT_Components/second_rel]]), Descr = "The mode of the post-transport: Walking or Cycling; empty for a direct trip.";
+		attribute<float32> OutputPeak_GB            := MakeDefined(MakeDefined(rjoin(name, /ModelParameters/Advanced/OutputPeak_Measured/name, /ModelParameters/Advanced/OutputPeak_Measured/GB), rjoin('C_PT_' + PostCode, /ModelParameters/Advanced/OutputPeak_Measured/name, /ModelParameters/Advanced/OutputPeak_Measured/GB)), rjoin('C_PT_C', /ModelParameters/Advanced/OutputPeak_Measured/name, /ModelParameters/Advanced/OutputPeak_Measured/GB)), Descr = "The measured peak of the output step per origin block (Advanced/OutputPeak_Measured); for a component without a measurement that of C_PT_ with the same post-transport, and without that either, as for rC, that of C_PT_C, cycling to and from every stop.";
+	}
+	unit<uint8> DirectModes : nrofrows = 3
+	, Descr = "The direct modes, each the mode of a direct component (WW, CC, Car), with the switch that says whether it is the component of this run (Allowed); the name is that of the source under NetworkSetup/PublicTransport_Prep/Direct."
+	{
+		attribute<string> name    : ['Walking', 'Cycling', 'Car'];
+		attribute<string> abbrev  : ['W', 'C', 'A'], Descr = "Letter of the mode in ModeUsed; a direct trip is called WW, CC or AA in the output.";
+		attribute<bool>   Allowed := union_data(., /ModelParameters/Impl/AllowDirectWalking, /ModelParameters/Impl/AllowDirectCycling, /ModelParameters/Impl/AllowDirectCar);
+	}
+
+	// FLEX LINES: the terms by which the model recognises a flex line by its name; the switches are in
+	// ModelParameters/Advanced (IncludeFlex and further).
+	unit<uint8> FlexRouteTerms : nrofrows = 5
+	, Descr = "Search terms (lower case) that make a GTFS route a flex line, matched in route_short_name and route_long_name; deliberately narrow, see the explanation per term."
+	{
+		attribute<string> term        : ['flex', 'texelhopper', 'opstapper', 'belbus', 'spijkhopper'];
+		attribute<string> Explanation : ['Bravoflex (Arriva), Connexxion FLEX, Overal Flex, FlexRRReis, SyntusFlex, U-flex', 'Texelhopper (TXL)', 'Opstapper in the name; the Opstapper in Fryslan itself has no such name and is recognised by FlexLineRanges', 'belbus, generiek', 'Spijkhopper (EBS 902) in Spijkenisse, booked in advance via ebshopper.nl; the feed gives it as a timetable without booked stop_times, with departures every few minutes from changing first stops, which is no normal frequency for a town bus'];
+	}
+	unit<uint8> FlexLineRanges : nrofrows = 1
+	, Descr = "Ranges of line numbers (route_short_name) of an agency whose bus lines are flex lines, for flex lines without a flex term in their name and without booked stop_times in the feed; one range per agency."
+	{
+		attribute<string> agency      : ['qbuzz'];
+		attribute<uint32> first       : [6000];
+		attribute<uint32> last        : [9999];
+		attribute<string> Explanation : ['Opstapper in Fryslan: named after its stops, such as 6011 Twijzelerheide - Buitenpost Station; the feed of 20260925 marks exactly these routes as booked (pickup_type 2), that of 20250930 does not'];
+	}
+	unit<uint8> FlexNearMissTerms : nrofrows = 5, Descr = "Terms that look like flex but do not count as flex; only for /Output/FlexLines/NearMiss."
+	{
+		attribute<string> term : ['buurtbus', 'wijkbus', 'hopper', 'vlinder', 'taxi'];
+	}
+
+	// LINES OF THE FARE TABLES that the feed does not name in route_short_name: the island buses and the Vlinders, recognised by a term
+	// in the route name, like the flex lines. SourceData/GTFS/RelevantSelection/Routes/FareLine gives the line, which OD_extra_attributen
+	// matches to the column Lijn of SourceData/Infrastructure/OVprijzen/FareTable_<year>.
+	unit<uint8> FareLineTerms : nrofrows = 15
+	, Descr = "Terms (lower case) in route_short_name or route_long_name that give a route the line of a rule in the fare tables, the more specific term first; on Ameland and Terschelling the number of zones follows from the route: to Hollum and from West-Terschelling two zones. The island lines of Schiermonnikoog are named after their route, from the Veerdam in the feeds since 2025 and to the Veerdam in those of 2023 and 2024; 'veerdam' alone would also catch the lines from Holwert Veerdam on the mainland."
+	{
+		attribute<string> term     : ['avondvlinder', 'vlinder', 'hollum', 'nes - buren', 'buren/nes', 'west-terschelling', 'posthuys', 'veerdam - strandhotel', 'veerdam - dorp', 'veerdam - klein zwitserland', 'veerdam - de monnik', 'strandhotel - veerdam', 'oosterreeweg - veerdam', 'klein zwitserland - veerdam', 'de monnik - veerdam'];
+		attribute<string> FareLine : ['Avondvlinder', 'Vlinder', 'Ameland 2 zones', 'Ameland 1 zone', 'Ameland 1 zone', 'Terschelling 2 zones', 'Vlieland 1 zone', 'Schiermonnikoog', 'Schiermonnikoog', 'Schiermonnikoog', 'Schiermonnikoog', 'Schiermonnikoog', 'Schiermonnikoog', 'Schiermonnikoog', 'Schiermonnikoog'];
+	}
+	// The same by line number: the Opstapper in Fryslân has only a number in the feed. A rule of the fare tables still needs the concession
+	// of the ride, so the range of an agency gives the line only where a rule for it exists (Openbaar busvervoer Fryslân).
+	unit<uint8> FareLineRanges : nrofrows = 2
+	, Descr = "Ranges of line numbers (route_short_name) of an agency's bus lines that give a route the line of a rule in the fare tables, when no term of FareLineTerms matches; one range per agency."
+	{
+		attribute<string> agency      : ['qbuzz', 'arriva'];
+		attribute<uint32> first       : [6000, 6000];
+		attribute<uint32> last        : [9999, 9999];
+		attribute<string> FareLine    : ['Opstapper', 'Opstapper'];
+		attribute<string> Explanation : ['Opstapper in Fryslan since the concession went to Qbuzz (feeds of 2025 and 2026)', 'Opstapper in Fryslan in the feeds of 2023 and 2024, when Arriva ran the concession'];
+	}
+
+	// The rows of the counts next to the public transport output: <OutputDir>/od_tellingen.csv and unieke_od_tellingen.csv, see
+	// NetworkSetup/ConfigurationPerBlock/Generate_Output/OD_Counts.
+	unit<uint8> OD_Counts_Kind : nrofrows = 5
+	, Descr = "Rows of the public transport output per kind of option: all, a public transport chain (with pre- and post-transport), and the direct trips walking (WW), bike (CC) and car (AA)."
+	{
+		attribute<string> name  : ['alle', 'OV_keten', 'WW', 'CC', 'AA'];
+		attribute<string> label : ['alle', 'OV-keten', 'WW', 'CC', 'AA'];
+	}
+	unit<uint8> OD_Counts_Group : nrofrows = 7
+	, Descr = "Unique OD pairs with at least one option of this kind, or with an option for this group of travellers: without a car (NeedsCar 0), and without a car and a bike (NeedsCar and NeedsBike 0)."
+	{
+		attribute<string> name  : ['alle', 'OV_keten', 'WW', 'CC', 'AA', 'zonder_auto', 'zonder_auto_en_fiets'];
+		attribute<string> label : ['alle', 'OV-keten', 'WW', 'CC', 'AA', 'zonder auto', 'zonder auto en fiets'];
+	}
+
+	#include<modes.dms>
+	#include<osm.dms>
+	
+	unit<uint32> Directions_TomTom : NrOfRows = 4
+	{
+		attribute<string> code  : ['','N','FT','TF'];
+		attribute<string> Label : ['dual', 'nocars', 'forwards', 'backwards'];
+		
+		container         V     := for_each_nedv(Label, String(ID(.))+'[..]', void, .);
+	}
+	unit<uint32> Directions_OSM : NrOfRows = 3
+	{
+		attribute<string> code  : ['B','F','T'];
+		attribute<string> Label : ['dual', 'forwards', 'backwards'];
+		
+		container         V     := for_each_nedv(Label, String(ID(.))+'[..]', void, .);
+	}
+
+	unit<uint8> FuncRoadClass_EK    := range(uint8, 0b, 9b);
+	unit<uint8> FuncRoadClass : nrofrows = 10
+	{
+		attribute<string> Label : ['Not Applicable', 'Motorway, Freeway, or Other Major Road', 'Major Road Less Important than a Motorway', 'Other Major Road','Secondary Road','Local Connecting Road','Local Road of High Importance','Local Road','Local Road of Minor Importance','Other Road'];
+		attribute<string> name  := AsItemName(label);
+		container         V     := for_each_nedv(name, String(ID(.))+'[..]', void, .);
+	}
+	
+	unit<uint32> LinkTypes : NrOfRows = 7
+	{
+		attribute<string> Name     : ['Undefined','Scheduled','Transfer','Stop_to_Dest','Org_to_Stop','Waiting_at_Stop','Waiting_at_Org'];
+		attribute<string> Label    := Name;
+		attribute<uint32> PenColor : [rgb(128,128,128), rgb(200,0,0), rgb(129,129,0), rgb(0,0,128),rgb(0,0,255), rgb(128,128,128), rgb(128,128,128)], DialogType = "PenColor";
+		attribute<int16>  PenStyle : [4,0,1,2,2,0,0], DialogType = "PenStyle";
+		
+		container         v        := for_each_nedv(Name, string(id(.)), void, .);
+	}
+	
+ 	unit<uint32> Agencies := unique(lowercase(SourceData/Infrastructure/GTFS/LoadFeeds/Read/Agency/data/agency_name))
+	{
+		attribute<string> name              := AsItemName(values);
+		attribute<string> label             := values;
+		
+		attribute<bool>   IsForeign         := name == 'de_lijn' || name == 'db'  || name == 'eurobahn' || name == 'niag' || name == 'nmbs' || name == 'vias' || name == 'ns_international' || name == 'ns_int' || name == 'eu_sleeper' || name == 'european_sleeper' || name == 'tcs_ov' || name == 'govolta';
+						// agencies that are in the GTFS but operate abroad (De Lijn, DB, Eurobahn, NIAG, NMBS, VIAS, TCS OV, GoVolta)
+						// mind feed drift: 'NS International' is called 'NS Int' from feed 20251008 on, and 'Eu Sleeper' is called 'European Sleeper' from feed
+						// 20260316 on; both variants are therefore listed.
+
+		attribute<bool>   IsNS              := name == 'ns' || name == 'ns_international' || name == 'ns_int' || name == 'eu_sleeper' || name == 'european_sleeper'; // do not select these agencies as regional transport (L-net or excluded). DB and Eurobahn (regional cross-border stopping trains Enschede-Dortmund / Hengelo-Bielefeld / Venlo-Hamm) deliberately do NOT belong here: they route like VIAS/NMBS over the regional network (OD_R) and are priced through the FareTable; in IsNS their rides would drop out of the network entirely.
+		attribute<bool>   IsRO              := not(IsNS);
+		attribute<bool>   HasOwnDOVA_Row    := name == 'db', Descr = "Does the agency have its own row in FareTable_DOVA instead of that of its concession: DB, with the kilometre fare of DB Regio?";
+		attribute<bool>   IsNSInternational := name == 'ns_international' || name == 'ns_int';
+		// Eurostar and Nightjet do not run domestically (SourceData/Infrastructure/OVprijzen/NS/TrainsWithoutNSTicket, and pickup_type and
+		// drop_off_type in the GTFS); European Sleeper is left out, because it takes reservations only and no NS tickets.
+		attribute<bool>   IsLnet            := name == 'ns' || (IsNSInternational && ModelParameters/Advanced/IsNSInternationalInLnet), Descr = "Is the agency part of the NS network with the NS fare (L-net): NS, and for domestic rides NS International (ModelParameters/Advanced/IsNSInternationalInLnet)?";
+		container         V                 := for_each_nedv(Name, string(id(.)), void, .);
+	}
+ 
+	unit<uint8> ImpedanceTypes : nrofrows = 7
+	{
+		attribute<string> name : ['max_walking','max_cycling','max_car','max_limit_car','congested_morning_car','congested_afternoon_car','congested_evening_car'];
+	}
+	
+	unit<uint8> pand_status : nrofrows = 10
+	{
+		attribute<string> label : ['Bouw gestart','Bouwvergunning verleend','Niet gerealiseerd pand','Pand buiten gebruik','Pand gesloopt','Pand in gebruik','Pand in gebruik (niet ingemeten)','Sloopvergunning verleend','Pand ten onrechte opgevoerd','Verbouwing pand'], DialogType = "LabelText";
+		attribute<string> name  := replace(label, ' ', '_', '-', '_', '(', '', ')', '');
+		container         V     := for_each_nedv(name, String(ID(.))+'[..]', void, .);
+	}
+	
+	unit<uint8> vbo_status : nrofrows = 8
+	{
+		attribute<string> label : ['Niet gerealiseerd verblijfsobject','Verblijfsobject buiten gebruik','Verblijfsobject gevormd','Verblijfsobject in gebruik','Verblijfsobject in gebruik (niet ingemeten)','Verblijfsobject ingetrokken','Verblijfsobject ten onrechte opgevoerd', 'Verbouwing verblijfsobject'], DialogType = "LabelText";
+		attribute<string> name  := replace(label, ' ', '_', '-', '_', '(', '', ')', '');
+		container         V     := for_each_nedv(name, String(ID(.))+'[..]', void, .);
+	}
+	unit<uint8> vbo_gebruiksdoel : nrofrows = 11
+	{
+		attribute<uint8>  ID         := ID(.);
+		attribute<string> label      :
+		[
+			'bijeenkomstfunctie',
+			'celfunctie',
+			'gezondheidszorgfunctie',
+			'industriefunctie',
+			'kantoorfunctie',
+			'logiesfunctie',
+			'onderwijsfunctie',
+			'overige gebruiksfunctie',
+			'sportfunctie',
+			'winkelfunctie',
+			'woonfunctie'
+		];
+		
+		attribute<string> name       := replace(replace(label,' ','_'), 'functie','');
+		attribute<uint32> BrushColor : DialogType = "BrushColor",[rgb(255,255,255), rgb(  0,129,  0),rgb(  0,  0,255),rgb(255,220,  0),rgb(255,  0,  0)];
+		container         V          := for_each_nedv(name, String(ID(.))+'[..]', void, .);
+	}
+	
+	unit<uint8> WPSrc : nrofrows = 6
+	{
+		attribute<string> label : ['geen woonpand','vrijstaand','twee onder 1 kap','hoekwoning','tussenwoning','appartement'], DialogType = "LabelText";
+		attribute<string> name  := replace(label, ' ', '_');
+		
+		container         V     := for_each_nedv(name, String(ID(.))+'[..]', void, .);
+	}
+	// The criteria of the chain joiner. A group of the chain joiner has the same boarding and alighting event and the same first NS
+	// station of the ongoing NS journey (ChainJoiner_T, Part_key). The chain joiner chooses on the price of the final front (Price, or
+	// Price_augm when MinimiseCriteria names it) and on the remaining times that determine whether a chain can still be extended at a
+	// through fare. With a final front on Price, Price_augm (price plus time costs of transfers) only decides between chains that are
+	// otherwise equal (relative epsilon 1, no extra front rows); only pareto_optimal_eps can do that. The travel time is equal within a group,
+	// except with a time penalty (FlexExtraWaitingTime for flex rides, or the extra time of a train with a trip surcharge): then TravelTime is
+	// also a criterion.
+	// TrainState keeps a chain that ends with a train next to a chain that is otherwise as good, because a next train continues its train
+	// journey (ChainJoiner_T, TrainContinues), and so a chain whose last OV-chip ride is a regional train, because a next regional train
+	// shares its boarding fare (RO_continuation_allowed).
+	// The order: price first (the reporting theme is accessibility poverty). With the relative epsilon of pareto_optimal_eps (GeoDMS #1282)
+	// the first criterion sets the order and the cheapest chain of a group always stays; a more expensive one stays only if it is better
+	// on another criterion than every cheaper one that stays, on the travel time by more than ChainParetoTimeEpsilon. An epsilon on the
+	// price therefore has no effect and is 0.
+	unit<uint8> ChainJoinerParetoAttr_Candidates : nrofrows = 7
+	{
+		parameter<bool>   IsPriceFinal   := CandidateParetoAttr/IsFinalParetoSelection[CandidateParetoAttr/V/Price];
+		parameter<bool>   HasTimePenalty := ModelParameters/Impl/FlexHasTimePenalty || ModelParameters/Impl/TripSurchargeHasTimePenalty;
+		attribute<string> Name           : [ 'Price', 'Price_augm', 'remaining_time_excl_RO_transfer', 'remaining_time_excl_NS_transfer', 'TravelTime', 'Price_augm', 'TrainState' ];
+		attribute<bool>   IsTieBreakOnly : [ FALSE, FALSE, FALSE, FALSE, FALSE, TRUE, FALSE ];
+		attribute<string> EpsilonExpr    : [ '0.0', '0.0', '0.0', '0.0', '/ModelParameters/Advanced/ChainParetoTimeEpsilon', '1.0', '0.0' ], Descr = "Per criterion the relative epsilon for pareto_optimal_eps (GeoDMS #1282): 0 for the first criterion, where it has no effect, and for the remaining times and TrainState, which are exact; 1.0 for the tie-break Price_augm, which only sets the order.";
+		attribute<bool>   IsSelected     := switch(
+		                                      case(id(.) == 0b, IsPriceFinal)
+		                                    , case(id(.) == 1b, NOT(IsPriceFinal))
+		                                    , case(id(.) == 4b, HasTimePenalty && CandidateParetoAttr/IsFinalParetoSelection[CandidateParetoAttr/V/TravelTime])
+		                                    , case(id(.) == 5b, IsPriceFinal)
+		                                    , TRUE);
+	}
+	unit<uint8> ChainJoinerParetoAttr := select_with_attr_by_cond(ChainJoinerParetoAttr_Candidates, ChainJoinerParetoAttr_Candidates/IsSelected)
+	{
+		attribute<string> ParetoArgs := Name + (id(.) > 0b && EpsilonExpr != '' ? ', ' + EpsilonExpr : ''), Descr = "The arguments of this criterion for pareto_optimal_eps(part, crit1, crit2, eps2, ...): the first criterion only sets the order and gets no epsilon, and neither does a bool (GeoDMS #1282).";
+	}
+
+	unit<uint8> CandidateParetoAttr : nrofrows = 3
+	{
+		// Price first, then the travel time (accessibility poverty): with the relative epsilon (GeoDMS #1282) the cheapest option of an OD pair
+		// always stays, and a more expensive one only if it is more than ChainParetoTimeEpsilon faster than the fastest cheaper option that
+		// stays. Every option that drops out thus has a cheaper one that stays and is at most ChainParetoTimeEpsilon slower. Then the ownership
+		// criteria (OwnershipParetoAttr), exact.
+		attribute<string> Name                   : [ 'Price', 'Price_augm', 'TravelTime']; // can be regulated here; the selection depends on MinimiseCriteria (IsCriteriaInList)
+		attribute<string> FileNameElement        : [ 'Price', 'Price_augm', 'Time'];       // code for use in a composed file name
+		attribute<string> EpsilonExpr            : [ '0.0', '0.0', '/ModelParameters/Advanced/ChainParetoTimeEpsilon' ], Descr = "Per criterion the relative epsilon for pareto_optimal_eps (GeoDMS #1282); the price comes first, and on the first criterion an epsilon has no effect, so 0.";
+		attribute<bool>   IsCriteriaInList       := IsDefined(strpos(lowercase(ModelParameters/Impl/IsMerged ? ModelParameters/MergeCriteria : ModelParameters/MinimiseCriteria), lowercase(CandidateParetoAttr/FileNameElement))), Descr = "Does MinimiseCriteria, or MergeCriteria when merging, name this criterion, regardless of upper or lower case?";
+		parameter<bool>   IsBothPriceAndAugm     := IsCriteriaInList[v/Price] && IsCriteriaInList[v/Price_augm];
+		
+		attribute<bool>   IsFinalParetoSelection := switch(
+		                                                  case(id(.) == v/Price && IsBothPriceAndAugm, FALSE)
+		                                                , case(id(.) == v/Price && NOT(IsBothPriceAndAugm) && IsCriteriaInList, TRUE)
+		                                                , IsCriteriaInList
+		                                            );
+		// The same selection from MinimiseCriteria alone, also when merging: the criteria of a component, which the signatures of the chain
+		// cache and of the output of a component name, so that the merge computes them as the run of the component does.
+		attribute<bool>   IsInMinimiseCriteria   := IsDefined(strpos(lowercase(ModelParameters/MinimiseCriteria), lowercase(CandidateParetoAttr/FileNameElement))), Descr = "Does MinimiseCriteria name this criterion, regardless of upper or lower case?";
+		attribute<bool>   IsComponentSelection   := IsInMinimiseCriteria && NOT(id(.) == v/Price && IsInMinimiseCriteria[v/Price_augm]), Descr = "IsFinalParetoSelection of a run of a component: the criteria of MinimiseCriteria, and of Price and Price_augm only Price_augm when it names both.";
+		// The same selection from MergeCriteria alone, also outside the merge step: the criteria that the signature of the merged output names
+		// (NetworkSetup/ComponentMerge_Def/Signature), so that a reader outside the merge step finds its folder, as /Output/OD_PairRoutes/Compare.
+		attribute<bool>   IsInMergeCriteria      := IsDefined(strpos(lowercase(ModelParameters/MergeCriteria), lowercase(CandidateParetoAttr/FileNameElement))), Descr = "Does MergeCriteria name this criterion, regardless of upper or lower case?";
+		attribute<bool>   IsMergeSelection       := IsInMergeCriteria && NOT(id(.) == v/Price && IsInMergeCriteria[v/Price_augm]), Descr = "IsFinalParetoSelection of the merge step: the criteria of MergeCriteria, and of Price and Price_augm only Price_augm when it names both.";
+
+		container         V                      := for_each_nedv(name, String(ID(.))+'[..]', void, .);
+	}
+
+
+
+	unit<uint8> FinalParetoAttr := select_with_attr_by_cond(CandidateParetoAttr, CandidateParetoAttr/IsFinalParetoSelection)
+	{
+		attribute<string> ParetoArgs := Name + (id(.) > 0b && EpsilonExpr != '' ? ', ' + EpsilonExpr : ''), Descr = "The arguments of this criterion for pareto_optimal_eps(part, crit1, crit2, eps2, ...): the first criterion only sets the order and gets no epsilon, and neither does a bool (GeoDMS #1282).";
+	}
+	unit<uint8> ComponentParetoAttr := select_with_attr_by_cond(CandidateParetoAttr, CandidateParetoAttr/IsComponentSelection)
+	, Descr = "FinalParetoAttr of a run of a component, also when merging: for the signatures of the chain cache and of the output of a component.";
+
+	// Car ownership and bike ownership as criteria in the final Pareto selection: an option that needs no car or
+	// bike stays next to a cheaper and faster option that does. Only in the condensations per departure moment
+	// (NetworkSetup/PublicTransport/PerDepartureMoment_T); the chain joiner only calculates public transport and keeps FinalParetoAttr,
+	// so that the chain cache stays the same. Bool criteria, minimised (false before true) and without epsilon: GeoDMS #1287.
+	unit<uint8> OwnershipParetoAttr_Candidates : nrofrows = 2
+	{
+		attribute<string> Name             : [ 'NeedsCar', 'NeedsBike' ];
+		attribute<string> CriteriaName     : [ 'Car', 'Bike' ], Descr = "The element in MinimiseCriteria.";
+		attribute<string> FileNameElement  : [ 'A', 'C' ], Descr = "The element in the signature of the output (NetworkSetup/GenerateOutput/CompOutput_T/MinCrit): the letter of car or bike in ModeUsed.";
+		attribute<string> EpsilonExpr      : [ '', '' ], Descr = "Empty: a bool criterion has no epsilon in pareto_optimal_eps.";
+		attribute<bool>   IsCriteriaInList := IsDefined(strpos(lowercase(ModelParameters/Impl/IsMerged ? ModelParameters/MergeCriteria : ModelParameters/MinimiseCriteria), lowercase(CriteriaName))), Descr = "Does MinimiseCriteria, or MergeCriteria when merging, name the criterion?";
+		attribute<bool>   IsRelevant       := union_data(., ModelParameters/Impl/AllowDirectCar, ModelParameters/Impl/IsMerged ? any(Classifications/Components/Selected && Classifications/Components/NeedsBike) : ModelParameters/Impl/AllowDirectCycling || VN_ModeClasses/AnyNeedsBike)
+		,	Descr = "Can an option need a car or a bike: a car only for the direct car trip (there is no P+R pre-transport), a bike for the direct cycling route and for pre- or post-transport with an own bike; a criterion that is equal for all options does not change the front and is left out.";
+		attribute<bool>   IsSelected       := IsCriteriaInList && IsRelevant;
+		attribute<bool>   IsMergeSelection := IsDefined(strpos(lowercase(ModelParameters/MergeCriteria), lowercase(CriteriaName)))
+			&& union_data(., any(Classifications/Components/Selected && Classifications/Components/DirectCar), any(Classifications/Components/Selected && Classifications/Components/NeedsBike))
+		,	Descr = "IsSelected of the merge step, also outside it: MergeCriteria names the criterion, and an option of the variant can need a car or a bike.";
+	}
+	unit<uint8> OwnershipParetoAttr := select_with_attr_by_cond(OwnershipParetoAttr_Candidates, OwnershipParetoAttr_Candidates/IsSelected);
+
+	// The criteria of the merge step, also outside it: the signature of the merged output (NetworkSetup/ComponentMerge_Def/Signature) names
+	// these, so that its folder is the same in the merge step, in GeoDmsGui and in /Output/OD_PairRoutes/Compare. In the merge step
+	// they are OutputParetoAttr.
+	unit<uint8> MergeFinalParetoAttr     := select_with_attr_by_cond(CandidateParetoAttr, CandidateParetoAttr/IsMergeSelection);
+	unit<uint8> MergeOwnershipParetoAttr := select_with_attr_by_cond(OwnershipParetoAttr_Candidates, OwnershipParetoAttr_Candidates/IsMergeSelection);
+	unit<uint8> MergeParetoAttr          := union_unit_uint8(MergeFinalParetoAttr, MergeOwnershipParetoAttr)
+	{
+		attribute<string> FileNameElement := union_data(., MergeFinalParetoAttr/FileNameElement, MergeOwnershipParetoAttr/FileNameElement);
+	}
+
+	unit<uint8> OutputParetoAttr := union_unit_uint8(FinalParetoAttr, OwnershipParetoAttr)
+	, Descr = "The criteria of the final Pareto selection per departure moment: FinalParetoAttr plus the selected ownership criteria."
+	{
+		attribute<string> Name            := union_data(., FinalParetoAttr/Name, OwnershipParetoAttr/Name);
+		attribute<string> FileNameElement := union_data(., FinalParetoAttr/FileNameElement, OwnershipParetoAttr/FileNameElement);
+		attribute<string> EpsilonExpr     := union_data(., FinalParetoAttr/EpsilonExpr, OwnershipParetoAttr/EpsilonExpr);
+		attribute<string> ParetoArgs      := Name + (id(.) > 0b && EpsilonExpr != '' ? ', ' + EpsilonExpr : ''), Descr = "The arguments of this criterion for pareto_optimal_eps(part, crit1, crit2, eps2, ...): the first criterion only sets the order and gets no epsilon, and neither does a bool (GeoDMS #1282).";
+	}
+}

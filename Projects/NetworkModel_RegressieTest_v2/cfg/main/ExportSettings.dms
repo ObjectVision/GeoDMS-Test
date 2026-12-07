@@ -1,0 +1,181 @@
+container ExportSettings
+{
+	container MetaInfo
+	{
+		parameter<string> FileName : ='%storageBaseName%.xml';
+		parameter<string> FileType : ='xml'; // default is 'ini' but ini files cannot be used well to store multi-line properties such as error messages of inproperly configured properties
+		
+		container Contents
+		{
+			container Software
+			{
+				parameter<string> GeoDMSVersion := string(GeoDmsMajorVersionNumber()) + '.' +  string(GeoDmsMinorVersionNumber())  +'.'  +  string(GeoDmsPatchNumber());
+			}
+			container Config
+			{
+				parameter<string> FullName := '=PropValue(this, '+Quote('FullName')+')';
+				parameter<string> Expr     := '=PropValue(this, '+Quote('Expr'    )+')';
+			}
+			container Environment
+			{
+				parameter<string> Processor    := expand(., '%env:PROCESSOR_IDENTIFIER%');
+				parameter<string> User         := expand(., '%env:USERNAME%');
+				parameter<string> ComputerName := expand(., '%env:COMPUTERNAME%');
+			}
+			container Parameters
+			{
+				// General settings
+				parameter<string> AnalysisMoment                           := string(ModelParameters/AnalysisMoment);
+				parameter<string> PartOfDay                                := string(ModelParameters/PartOfDay);
+				parameter<string> AnalysisDay                              := ModelParameters/Impl/Analysis_date;
+				parameter<string> Component                                := ModelParameters/Impl/ComponentName;
+				parameter<string> VariantComponents                        := asList(ModelParameters/Impl/VariantComponents/name, ',');
+				parameter<string> MergeCriteria                            := ModelParameters/MergeCriteria;
+				parameter<string> Orgset                                   := string(ModelParameters/Orgset);
+				parameter<string> Destset                                  := string(ModelParameters/Destset);
+				parameter<string> Orgset_EnkeleBuurt_Selection             := string(ModelParameters/Orgset_SingleNeighbourhood_Selection);
+				parameter<string> Orgset_EnkeleGem_Selection               := string(ModelParameters/Orgset_SingleMunicipality_Selection);
+				parameter<string> Orgset_EnkeleCorop_Selection             := string(ModelParameters/Orgset_SingleCorop_Selection);
+				parameter<string> Orgset_EnkeleProv_Selection              := string(ModelParameters/Orgset_SingleProvince_Selection);
+				parameter<string> Destset_Enkele_Selection                 := string(ModelParameters/Destset_SingleNeighbourhood_Selection);
+				parameter<string> Export_TravelledDistance                 := string(ModelParameters/Export_TravelledDistance);
+				parameter<string> Export_PriceInformation                  := string(ModelParameters/Export_PriceInformation);
+				parameter<string> OutputLabel                              := string(ModelParameters/OutputLabel);
+				
+				// Public transport settings
+				parameter<string> GTFS_file_date                           := string(ModelParameters/Impl/GTFS_file_date);
+				parameter<string> Analysis_date                            := string(ModelParameters/Impl/Analysis_date);
+				parameter<string> MaxWalkingTime_Org2Stops                 := string(ModelParameters/MaxWalkingTime_Org2Stops);
+				parameter<string> MaxWalkingTime_Stops2Dest                := string(ModelParameters/MaxWalkingTime_Stops2Dest);
+				parameter<string> MaxWalkingTime_Org2RMT_Stops             := string(ModelParameters/Advanced/MaxWalkingTime_Org2RMT_Stops);
+				parameter<string> MaxWalkingTime_OVF_Stops2Dest            := string(ModelParameters/Advanced/MaxWalkingTime_OVF_Stops2Dest);
+				parameter<string> MaxCyclingTime_Org2Stops                 := string(ModelParameters/MaxCyclingTime_Org2Stops);
+				parameter<string> MaxCyclingTime_Org2RMT_Stops             := string(ModelParameters/MaxCyclingTime_Org2RMT_Stops);
+				parameter<string> MaxCyclingTime_Org2R_Stops               := string(ModelParameters/MaxCyclingTime_Org2R_Stops);
+				parameter<string> MaxCyclingTime_OVF_Stops2Dest            := string(ModelParameters/MaxCyclingTime_OVF_Stops2Dest);
+				parameter<string> MaxCyclingTime_R_Stops2Dest              := string(ModelParameters/MaxCyclingTime_R_Stops2Dest);
+				parameter<string> MaxCyclingTime_Stops2Dest                := string(ModelParameters/MaxCyclingTime_Stops2Dest);
+				parameter<string> MaxWalkingTime_Org2Dest                  := string(ModelParameters/MaxWalkingTime_Org2Dest);
+				parameter<string> MaxCyclingTime_Org2Dest                  := string(ModelParameters/MaxCyclingTime_Org2Dest);
+				parameter<string> MaxPTTime                                := string(ModelParameters/MaxPTTime);
+				parameter<string> MaxTravelTime                            := string(ModelParameters/MaxTravelTime);
+				parameter<string> FareTable_year                           := string(ModelParameters/Impl/FareTable_year);
+				parameter<string> MinimiseCriteria                         := string(ModelParameters/MinimiseCriteria);
+				parameter<string> IncludeFlex                              := string(ModelParameters/Advanced/IncludeFlex);
+				parameter<string> FlexMinInterval                          := string(ModelParameters/Advanced/FlexMinInterval);
+				parameter<string> FlexExtraWaitingTime                     := string(ModelParameters/Advanced/FlexExtraWaitingTime);
+				parameter<string> FlexCallCosts                            := string(ModelParameters/Advanced/FlexCallCosts);
+				parameter<string> FlexRoutePattern                         := string(ModelParameters/Impl/FlexRoutePattern);
+
+				parameter<string> Transfer_Walking_Time_Costs              := string(ModelParameters/Transfer_Walking_Time_Costs);
+				parameter<string> Transfer_Waiting_Time_Costs              := string(ModelParameters/Transfer_Waiting_Time_Costs);
+				parameter<string> PreTransport_Walking_Time_Costs          := string(ModelParameters/PreTransport_Walking_Time_Costs);
+				parameter<string> PostTransport_Walking_Time_Costs         := string(ModelParameters/PostTransport_Walking_Time_Costs);
+				parameter<string> Direct_Walking_Time_Costs                := string(ModelParameters/Direct_Walking_Time_Costs);
+				parameter<string> Direct_Cycling_Time_Costs                := string(ModelParameters/Direct_Cycling_Time_Costs);
+				parameter<string> Cycling_StartTime                        := string(ModelParameters/Cycling_StartTime);
+				parameter<string> Cycling_ParkingTime_IC_Station           := string(ModelParameters/Cycling_ParkingTime_IC_Station);
+				parameter<string> PreTransport_Cycling_Time_Costs          := string(ModelParameters/PreTransport_Cycling_Time_Costs);
+				parameter<string> PostTransport_Cycling_Time_Costs         := string(ModelParameters/PostTransport_Cycling_Time_Costs);
+				parameter<string> Meegenomen_PreTransport_Types            := asList(/ModelParameters/Impl/PT_PreTransport_Types/name,',');
+				parameter<string> Meegenomen_PostTransport_Types           := asList(/ModelParameters/Impl/PT_PostTransport_Types/name,',');
+				
+				// Car settings
+				parameter<string> MaxCarTime                               := string(ModelParameters/MaxCarTime);
+				parameter<string> UseTomTomNetworkForCars                  := string(ModelParameters/UseTomTomNetworkForCars);
+				parameter<string> AllowDirectWalking                       := string(ModelParameters/Impl/AllowDirectWalking);
+				parameter<string> AllowDirectCycling                       := string(ModelParameters/Impl/AllowDirectCycling);
+				parameter<string> AllowDirectCar                           := string(ModelParameters/Impl/AllowDirectCar);
+				parameter<string> Car_CongestionMoment_ForDirect           := string(ModelParameters/Impl/Car_CongestionMoment_ForDirect);
+				parameter<string> Car_CostPerKm                            := string(ModelParameters/Car_CostPerKm);
+				parameter<string> Car_FixedCosts_PerTrip                   := string(ModelParameters/Car_FixedCosts_PerTrip);
+				parameter<string> Car_StartTime                            := string(ModelParameters/Car_StartTime);
+				parameter<string> Car_ParkingTime                          := string(ModelParameters/Car_ParkingTime);
+				parameter<string> ParetoLegs_Car                           := string(ModelParameters/Advanced/ParetoLegs_Car);
+				parameter<string> CarLegDistanceQuantum                    := string(ModelParameters/Advanced/CarLegDistanceQuantum);
+				parameter<string> CarFrontEpsilon                          := string(ModelParameters/Advanced/CarFrontEpsilon);
+				parameter<string> CarFrontMaxDistance                      := string(ModelParameters/Impl/CarFrontMaxDistance);
+				parameter<string> ChainParetoTimeEpsilon                   := string(ModelParameters/Advanced/ChainParetoTimeEpsilon);
+				parameter<string> ParetoLegs_R                             := string(ModelParameters/Advanced/ParetoLegs_R);
+				parameter<string> ParetoLegs_L                             := string(ModelParameters/Advanced/ParetoLegs_L);
+				parameter<string> InterpretAllRoadsAsBidirectional         := string(ModelParameters/Advanced/InterpretAllRoadsAsBidirectional);
+				
+				/// ADVANCED GENERAL
+				parameter<string> BAG_year                                 := string(ModelParameters/Impl/BAG_year);
+				parameter<string> OSM_file_date                            := string(rjoin(ModelParameters/AnalysisMoment, ModelParameters/AnalysisMomentPresets/name, ModelParameters/AnalysisMomentPresets/OSM_file_date));
+				parameter<string> RegioIndelingen_year                     := string(ModelParameters/Impl/RegioIndelingen_year);
+				parameter<string> Dests_geclusterd                         := string(ModelParameters/Advanced/Dests_clustered);
+				parameter<string> Dest_location_scale                      := string(ModelParameters/Advanced/Dest_location_scale);
+				parameter<string> Org_location_scale                       := string(ModelParameters/Advanced/Org_location_scale);
+				parameter<string> ExcludeOrgBuurtCentroidsWithoutAddressPop := string(ModelParameters/Advanced/ExcludeOrgNeighbourhoodCentroidsWithoutAddressPop);
+				
+				// ADVANCED PUBLIC TRANSPORT
+				parameter<string> MaxTransferDist                          := string(ModelParameters/Advanced/MaxTransferDist);
+				parameter<string> Concessiegebied_year                     := string(ModelParameters/Impl/ConcessionArea_year);
+				parameter<string> TransferEffectiveSpeed                   := string(ModelParameters/Advanced/TransferEffectiveSpeed);
+				parameter<string> MaxWaitingTimeAtOrigin                   := string(ModelParameters/Advanced/MaxWaitingTimeAtOrigin);
+				parameter<string> NS_FareClass                             := string(ModelParameters/Impl/NS_FareClass);
+				parameter<string> IsNSInternationalInLnet                  := string(ModelParameters/Advanced/IsNSInternationalInLnet);
+				parameter<string> IncludeTripSurcharge                     := string(ModelParameters/Advanced/IncludeTripSurcharge);
+				parameter<string> TripSurcharge_ICE_ICD                    := string(/SourceData/Infrastructure/OVprijzen/NS/TripSurcharge/Surcharge_ICE_ICD);
+				parameter<string> TripSurcharge_ExtraTime                  := AsList(SourceData/Infrastructure/OVprijzen/NS/TripSurchargeTrains/name + '=' + string(SourceData/Infrastructure/OVprijzen/NS/TripSurchargeTrains/ExtraTime), ';');
+				parameter<string> DistanceTrainStationsSelection           := string(ModelParameters/Advanced/DistanceTrainStationsSelection);
+				parameter<string> DistanceStopClusters                     := string(ModelParameters/Advanced/DistanceStopClusters);
+				parameter<string> DistanceOVFietsStops                     := string(ModelParameters/Advanced/DistanceOVFietsStops);
+				parameter<string> DistanceOVFietsTrainStations             := string(ModelParameters/Advanced/DistanceOVFietsTrainStations);
+				parameter<string> MaxTransferTimeForBoardingSurcharge      := string(ModelParameters/Advanced/MaxTransferTimeForBoardingSurcharge);
+				parameter<string> IncludeWaitingAtHomeInTravelTime         := string(ModelParameters/Advanced/IncludeWaitingAtHomeInTravelTime);
+				parameter<string> GradeSeparatedMinTransferTime            := string(ModelParameters/Advanced/GradeSeparatedMinTransferTime);
+				parameter<string> Cycling_PreTransport_Penalty             := string(ModelParameters/Advanced/Cycling_PreTransport_Penalty);
+				parameter<string> Max_transfers                            := string(ModelParameters/Max_transfers);
+				parameter<string> IncludeCyclingCostsInPrice               := string(ModelParameters/Advanced/IncludeCyclingCostsInPrice);
+				parameter<string> IncludeCarCostsInPrice                   := string(ModelParameters/Advanced/IncludeCarCostsInPrice);
+				parameter<string> NumberOfStopBlocks                       := string(ModelParameters/Advanced/NumberOfStopBlocks);
+				parameter<string> MaxStopBlockSize                         := string(ModelParameters/Advanced/MaxStopBlockSize);
+				parameter<string> PT_Chains_OriginStopsOnly                := string(ModelParameters/Advanced/PT_Chains_OriginStopsOnly);
+				parameter<string> NumberOfOrgBlocks                        := string(ModelParameters/Advanced/NumberOfOrgBlocks);
+				parameter<string> MaxOrgBlockSize                          := string(ModelParameters/Advanced/MaxOrgBlockSize);
+
+				// ADVANCED PRIVATE TRANSPORT
+				parameter<string> CarCongestionSpeed_date                  := string(rjoin(ModelParameters/AnalysisMoment, ModelParameters/AnalysisMomentPresets/name, ModelParameters/AnalysisMomentPresets/CarCongestionSpeed_date));
+				parameter<string> CongestionSpeed_DaySelection             := string(ModelParameters/CongestionSpeed_DaySelection);
+				parameter<string> TomTom_StreetTypeSelection               := string(ModelParameters/Advanced/TomTom_StreetTypeSelection);
+				parameter<string> WalkingSpeed_kmhr                        := string(ModelParameters/WalkingSpeed_kmhr);
+				parameter<string> CyclingSpeed_kmhr                        := string(ModelParameters/CyclingSpeed_kmhr);
+				parameter<string> CarSpeed_kmhr                            := string(ModelParameters/Advanced/CarSpeed_kmhr);
+				parameter<string> CarSpeed_limit_kmhr                      := string(ModelParameters/Advanced/CarSpeed_limit_kmhr);
+				parameter<string> CarDefaultSpeed                          := string(ModelParameters/Advanced/CarDefaultSpeed);
+				parameter<string> CarDefaultSpeed_low                      := string(ModelParameters/Advanced/CarDefaultSpeed_low);
+				parameter<string> Ferry_Speed                              := string(ModelParameters/Advanced/Ferry_Speed);
+				parameter<string> NumberOfItersForNetworkCleanUp           := string(ModelParameters/Advanced/NumberOfItersForNetworkCleanUp);
+				parameter<string> Car_MaxSpeed_per_CongestionTime          := asList(ModelParameters/Impl/CongestionTimes/name + '=' + string(ModelParameters/Impl/CongestionTimes/MaxSpeed), ',');
+				
+				// JUNCTION PENALTIES
+				parameter<string> Junction_Penalties_with_2Links_Walking   := string(ModelParameters/Advanced/Junction_Penalties/with_2Links_Walking);
+				parameter<string> Junction_Penalties_with_3Links_Walking   := string(ModelParameters/Advanced/Junction_Penalties/with_3Links_Walking);
+				parameter<string> Junction_Penalties_with_4Links_Walking   := string(ModelParameters/Advanced/Junction_Penalties/with_4Links_Walking);
+				parameter<string> Junction_Penalties_with_gt4Links_Walking := string(ModelParameters/Advanced/Junction_Penalties/with_gt4Links_Walking);
+				parameter<string> Junction_Penalties_with_2Links_Cycling   := string(ModelParameters/Advanced/Junction_Penalties/with_2Links_Cycling);
+				parameter<string> Junction_Penalties_with_3Links_Cycling   := string(ModelParameters/Advanced/Junction_Penalties/with_3Links_Cycling);
+				parameter<string> Junction_Penalties_with_4Links_Cycling   := string(ModelParameters/Advanced/Junction_Penalties/with_4Links_Cycling);
+				parameter<string> Junction_Penalties_with_gt4Links_Cycling := string(ModelParameters/Advanced/Junction_Penalties/with_gt4Links_Cycling);
+				parameter<string> Junction_Penalties_with_2Links_Car       := string(ModelParameters/Advanced/Junction_Penalties/with_2Links_Car);
+				parameter<string> Junction_Penalties_with_3Links_Car       := string(ModelParameters/Advanced/Junction_Penalties/with_3Links_Car);
+				parameter<string> Junction_Penalties_with_4Links_Car       := string(ModelParameters/Advanced/Junction_Penalties/with_4Links_Car);
+				parameter<string> Junction_Penalties_with_gt4Links_Car     := string(ModelParameters/Advanced/Junction_Penalties/with_gt4Links_Car);
+				parameter<string> Junction_Penalties_with_2_lowerSpeedLinks_Walking := string(ModelParameters/Advanced/Junction_Penalties/with_2_lowerSpeedLinks_Walking);
+				parameter<string> Junction_Penalties_with_3_lowerSpeedLinks_Walking := string(ModelParameters/Advanced/Junction_Penalties/with_3_lowerSpeedLinks_Walking);
+				parameter<string> Junction_Penalties_with_4_lowerSpeedLinks_Walking := string(ModelParameters/Advanced/Junction_Penalties/with_4_lowerSpeedLinks_Walking);
+				parameter<string> Junction_Penalties_with_gt4_lowerSpeedLinks_Walking := string(ModelParameters/Advanced/Junction_Penalties/with_gt4_lowerSpeedLinks_Walking);
+				parameter<string> Junction_Penalties_with_2_lowerSpeedLinks_Cycling := string(ModelParameters/Advanced/Junction_Penalties/with_2_lowerSpeedLinks_Cycling);
+				parameter<string> Junction_Penalties_with_3_lowerSpeedLinks_Cycling := string(ModelParameters/Advanced/Junction_Penalties/with_3_lowerSpeedLinks_Cycling);
+				parameter<string> Junction_Penalties_with_4_lowerSpeedLinks_Cycling := string(ModelParameters/Advanced/Junction_Penalties/with_4_lowerSpeedLinks_Cycling);
+				parameter<string> Junction_Penalties_with_gt4_lowerSpeedLinks_Cycling := string(ModelParameters/Advanced/Junction_Penalties/with_gt4_lowerSpeedLinks_Cycling);
+				parameter<string> Junction_Penalties_with_2_lowerSpeedLinks_Car := string(ModelParameters/Advanced/Junction_Penalties/with_2_lowerSpeedLinks_Car);
+				parameter<string> Junction_Penalties_with_3_lowerSpeedLinks_Car := string(ModelParameters/Advanced/Junction_Penalties/with_3_lowerSpeedLinks_Car);
+				parameter<string> Junction_Penalties_with_4_lowerSpeedLinks_Car := string(ModelParameters/Advanced/Junction_Penalties/with_4_lowerSpeedLinks_Car);
+				parameter<string> Junction_Penalties_with_gt4_lowerSpeedLinks_Car := string(ModelParameters/Advanced/Junction_Penalties/with_gt4_lowerSpeedLinks_Car);
+			}
+		}
+	}
+}

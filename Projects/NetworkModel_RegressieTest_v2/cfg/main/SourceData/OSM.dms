@@ -1,0 +1,467 @@
+container OSM : using = "classifications/OSM", Descr = "The OpenStreetMap road network of the analysis moment: read per region, merged per country, prepared and stored, with the car, cycling and walking networks derived from it."
+{  
+	parameter<string> file_date          := rjoin(ModelParameters/AnalysisMoment, ModelParameters/AnalysisMomentPresets/name, ModelParameters/AnalysisMomentPresets/OSM_file_date);
+	parameter<string> dir                := '%NetworkModel_Dir%/Infrastructuur/OSM/'+file_date;
+	parameter<bool>   OSM_NL_prov        := rjoin(ModelParameters/AnalysisMoment, ModelParameters/AnalysisMomentPresets/name,ModelParameters/AnalysisMomentPresets/OSM_NL_prov), Descr = "True when the OSM edition of the analysis moment is read per Dutch province instead of from one file.";
+	
+	unit<uint32> OSM_Regions := =OSM_NL_prov ? 'ModelParameters/Advanced/OSM_impl/InProvinces' : 'ModelParameters/Advanced/OSM_impl/InOneFile'
+	, Descr = "The OSM regions to read, the Dutch provinces or one file, each with its country."
+	{
+		attribute<string> label       := =OSM_NL_prov ? 'ModelParameters/Advanced/OSM_impl/InProvinces/label' : 'ModelParameters/Advanced/OSM_impl/InOneFile/label';
+		attribute<string> name        := =OSM_NL_prov ? 'ModelParameters/Advanced/OSM_impl/InProvinces/name' : 'ModelParameters/Advanced/OSM_impl/InOneFile/name';
+		attribute<string> Country     := =OSM_NL_prov ? 'ModelParameters/Advanced/OSM_impl/InProvinces/Country' : 'ModelParameters/Advanced/OSM_impl/InOneFile/Country';
+		attribute<string> Type_src    := =OSM_NL_prov ? 'ModelParameters/Advanced/OSM_impl/InProvinces/Type_src' : 'ModelParameters/Advanced/OSM_impl/InOneFile/Type_src';
+		
+		attribute<bool>   IsOD_Region := Type_src == 'OD';
+		
+		
+		unit<uint32> OD_regions := select_with_org_rel(IsOD_Region)
+		{
+			attribute<string> name  := ../name[org_rel];
+			attribute<string> label := ../label[org_rel];
+		}
+		
+		unit<uint32> Countries : nrofrows = 3
+		{
+			attribute<string> name : ['Germany', 'Netherlands', 'Belgium'];
+		}
+		
+		unit<uint32> Germany := select_with_org_rel(country == 'DE')
+		{
+			attribute<string> name  := ../name[org_rel];
+			attribute<string> label := ../label[org_rel];
+		}
+		unit<uint32> Netherlands := select_with_org_rel(country == 'NL')
+		{
+			attribute<string> name  := ../name[org_rel];
+			attribute<string> label := ../label[org_rel];
+		}
+		unit<uint32> Belgium := select_with_org_rel(country == 'BE')
+		{
+			attribute<string> name  := ../name[org_rel];
+			attribute<string> label := ../label[org_rel];
+		}
+	}
+
+	container         Prepare_SourceData :=
+		for_each_ne(
+			OSM_Regions/name
+			, 'Prepare_SourceData_T('+quote(OSM_Regions/label)+','+quote(OSM_Regions/country)+')'
+		);
+	
+	Template Prepare_SourceData_T
+	{
+		parameter<string> Region;
+		parameter<string> Country;
+		///
+		parameter<string> DatedRoads  := dir + '/' + Region + '-' + substr(file_date, 2, 6) + '-free.shp/gis_osm_roads_free_1.shp', Descr = "The roads of the region in a folder named after the date of the extract, as Geofabrik names a dated extract.";
+		parameter<string> LatestRoads := dir + '/' + Region + '-latest-free.shp/gis_osm_roads_free_1.shp', Descr = "The roads of the region in a folder named '-latest', as Geofabrik names the extract of the day of download; read while the folders on the share still have that name.";
+		parameter<string> RoadsFile   := ExistingFile('', expand(., DatedRoads)) != '' ? DatedRoads : LatestRoads, Descr = "The shapefile with the roads of the region: the dated folder if it exists, else the '-latest' one.";
+
+		unit<uint32> Read_Roads_shp
+		:	StorageName     = "= RoadsFile"
+		,	StorageType     = "gdal.vect"
+		,	StorageReadOnly = "True"
+		,	Source          = "OpenStreetMap, the free shapefiles per region of Geofabrik (download.geofabrik.de), one extract per date (AnalysisMomentPresets/OSM_file_date)"
+		,	DialogType = "Map"
+		,	DialogData = "geometry_rd"
+		{
+			attribute<wgs84_base>     geometry        (arc);
+			attribute<rdc>            geometry_rd_src (arc) := LatLongWgs842RD(geometry, dpoint)[rdc];
+			// The points of a one-way road with oneway 'T' (direction of travel against the digitising direction) are reversed, so that the direction
+			// of travel of every one-way road runs from the first to the last point: the network uses a one-way link only from F1 to F2.
+			unit<uint32> Points_rd := sequence2points(geometry_rd_src)
+			{
+				attribute<uint32> NrPoints (..) := pcount(Sequence_rel);
+				attribute<uint32> Ordinal_dir   := ../Direction[Sequence_rel] == Directions_OSM/v/backwards ? NrPoints[Sequence_rel] - 1 - Ordinal : Ordinal;
+			}
+			attribute<rdc>            geometry_rd     (arc) := points2sequence(Points_rd/Point, Points_rd/Sequence_rel, Points_rd/Ordinal_dir), Descr = "Geometry in RD, in the direction of travel when the road is one-way.";
+			attribute<string>         fclass;
+			attribute<string>         oneway;
+			attribute<int32>          maxspeed;
+			attribute<Directions_OSM> Direction             := MakeDefined(rlookup(Oneway, Directions_OSM/code), Directions_OSM/v/dual);
+			attribute<bool>           IsOneDirection        := Direction == Directions_OSM/v/backwards || Direction == Directions_OSM/v/forwards;
+			// An fclass that is not in Classifications/OSM/roadType becomes 'unknown' (walkable only); NrUnmappedFclass counts them, to notice new fclasses.
+			attribute<roadType>       roadType_rel          := MakeDefined(rlookup(fclass, roadType/name), roadType/V/unknown);
+			parameter<uint32>         NrUnmappedFclass      := sum(uint32(IsNull(rlookup(fclass, roadType/name))));
+		}
+	}
+	
+	container Merge_SourceData
+	{
+		container Merge_Roads_perCountry :=
+			for_each_ne(
+				OSM_Regions/Countries/name
+				, 'Make_Merged_Roads_perCountry_T('+quote(OSM_Regions/Countries/name)+')'
+			);
+
+		
+		Template Make_Merged_Roads_perCountry_T
+		{
+			parameter<string> country_name;
+			//
+			unit<uint32> Country_regions := ='OSM_Regions/'+country_name;
+			unit<uint32> Merge_CountryRegion_Roads := ='union_unit('+asList('Prepare_SourceData/'+Country_regions/name+'/Read_Roads_shp', ',')+')'
+			{
+				attribute<rdc>      geometry  (arc) := ='union_data(., '+asList('Prepare_SourceData/'+Country_regions/name+'/Read_Roads_shp/geometry_rd', ',')+')';
+				attribute<km_hr>    maxspeed_src    := ='union_data(., '+asList('Prepare_SourceData/'+Country_regions/name+'/Read_Roads_shp/maxspeed[km_hr]', ',')+')';
+				attribute<roadType> roadType_rel    := ='union_data(., '+asList('Prepare_SourceData/'+Country_regions/name+'/Read_Roads_shp/roadType_rel', ',')+')';
+				attribute<string>   OSM_id          := ='union_data(., '+asList('Prepare_SourceData/'+Country_regions/name+'/Read_Roads_shp/OSM_id', ',')+')';
+				attribute<bool>     IsOneDirection  := ='union_data(., '+asList('Prepare_SourceData/'+Country_regions/name+'/Read_Roads_shp/IsOneDirection', ',')+')';
+				
+				attribute<km_hr>    rth_maxspeed_per_roadType (classifications/OSM/roadType) := rth_element(maxspeed_src > 0[km_hr] && maxspeed_src < 140[km_hr] ? maxspeed_src : (0f/0f)[km_hr], ModelParameters/Advanced/OSM_MaxSpeedQuantile, roadType_rel), Descr = "Quantile of the tagged maxspeed per road type.";
+				attribute<km_hr>    rth_maxspeed_per_roadType_Defined (classifications/OSM/roadType) := rth_maxspeed_per_roadType == 0[km_hr] ? ModelParameters/Advanced/CarDefaultSpeed_low : MakeDefined(rth_maxspeed_per_roadType, ModelParameters/Advanced/CarDefaultSpeed_low);
+			
+				attribute<km_hr>    maxspeed_edit00 := maxspeed_src != 0[km_hr] && IsDefined(maxspeed_src) && maxspeed_src < 140[km_hr]  ? maxspeed_src : rjoin(roadType_rel, id(classifications/OSM/roadType), rth_maxspeed_per_roadType_Defined);
+				attribute<km_hr>    maxspeed_edit0  := roadType_rel == classifications/OSM/roadType/v/motorway && maxspeed_edit00 < 80[km_hr] ? rjoin(roadType_rel, id(classifications/OSM/roadType), rth_maxspeed_per_roadType_Defined) : maxspeed_edit00;
+				attribute<km_hr>    maxspeed        := switch(case(maxspeed_edit0 == 0[km_hr], ModelParameters/Advanced/CarDefaultSpeed), case(maxspeed_edit0 < 15[km_hr], 15[km_hr]), maxspeed_edit0);
+			
+					
+			}
+		}
+
+		unit<uint32> Merge_Country_Roads := ='union_unit('+asList('Merge_Roads_perCountry/'+OSM_Regions/Countries/name+'/Merge_CountryRegion_Roads', ',')+')'
+		{
+			attribute<rdc>      geometry (arc) := ='union_data(., '+asList('Merge_Roads_perCountry/'+OSM_Regions/Countries/name+'/Merge_CountryRegion_Roads/geometry', ',')+')';
+			attribute<km_hr>    maxspeed       := ='union_data(., '+asList('Merge_Roads_perCountry/'+OSM_Regions/Countries/name+'/Merge_CountryRegion_Roads/maxspeed', ',')+')';
+			attribute<roadType> roadType_rel   := ='union_data(., '+asList('Merge_Roads_perCountry/'+OSM_Regions/Countries/name+'/Merge_CountryRegion_Roads/roadType_rel', ',')+')';
+			attribute<string>   OSM_id         := ='union_data(., '+asList('Merge_Roads_perCountry/'+OSM_Regions/Countries/name+'/Merge_CountryRegion_Roads/OSM_id', ',')+')';
+			attribute<bool>     IsOneDirection := ='union_data(., '+asList('Merge_Roads_perCountry/'+OSM_Regions/Countries/name+'/Merge_CountryRegion_Roads/IsOneDirection', ',')+')';
+			
+		}
+	}
+	
+	#include <NetworkPreperation.dms>
+
+	// The calculation side of the network lies outside the cache: the mmd writer refuses every item with DisableStorage under its holder, because
+	// everything under the holder belongs to the cache (ObjectVision/GeoDMS#1245). Storing these items is no alternative: values is a second copy
+	// of the geometry. Make_Final_Network keeps the name and the cache, so that /MakeUnlinkedData/Step1_Sources/OSM_Network and Final_Network
+	// keep working unchanged.
+	unit<uint32> Final_Network_src := unique(NetworkPreperation/Network_with_extraconnections/ConnectedNetwork/geometry)
+	,	Descr = "The calculation side of the final OSM network (not stored); Make_Final_Network writes the attributes to keep from it to the mmd."
+	{
+		attribute<NetworkPreperation/Network_with_extraconnections/ConnectedNetwork> ConnectedNetwork_rel := rlookup(geometry, NetworkPreperation/Network_with_extraconnections/ConnectedNetwork/geometry);
+		attribute<rdc>      geometry        (arc) := values;
+		attribute<roadType> roadType_rel          := NetworkPreperation/Network_with_extraconnections/ConnectedNetwork/roadType_rel[ConnectedNetwork_rel];
+		attribute<km_hr>    maxspeed              := NetworkPreperation/Network_with_extraconnections/ConnectedNetwork/maxspeed[ConnectedNetwork_rel];
+		attribute<string>   OSM_id                := NetworkPreperation/Network_with_extraconnections/ConnectedNetwork/OSM_id[ConnectedNetwork_rel];
+		attribute<bool>     IsOneDirection        := NetworkPreperation/Network_with_extraconnections/ConnectedNetwork/IsOneDirection[ConnectedNetwork_rel];
+	}
+
+	parameter<string> CacheRevision      := '_r4'
+	,   Descr = "Revision of the network building in the name of the OSM network cache; raise it with every change that alters the content of the cache, or else the old cache is read.";
+	// '_fietstel8' is fixed text that keeps the signature, and so the name, of the existing caches the same.
+	parameter<string> Signature          := 'OSM-' + file_date + (OSM_NL_prov ? '-prov' : '')
+	                                        + '_q' + string(ModelParameters/Advanced/OSM_MaxSpeedQuantile)
+	                                        + '_car' + string(ModelParameters/Advanced/CarDefaultSpeed) + '-' + string(ModelParameters/Advanced/CarDefaultSpeed_low)
+	                                        + '_ferry' + string(ModelParameters/Advanced/Ferry_Speed)
+	                                        + '_snap' + string(ModelParameters/Advanced/ExtraLink_MaxSnapDistance)
+	                                        + '_fietstel8'
+	                                        + CacheRevision
+	,   Descr = "Signature of the OSM network cache: the extract and whether it is read per province, the settings that set the stored car speeds, the snap distance of the extra connections, and CacheRevision; the points of ExtraConnections are not in it, so a change there needs a higher CacheRevision.";
+	container         Hash               := /Templates/StringHash_T(Signature);
+	parameter<string> CachePath          := '%LocalDataProjDir%/OSM/Final_Network_' + file_date + CacheRevision + '_' + Hash/Hex + '.mmd'
+	,   Descr = "The OSM network cache: the date of the extract, CacheRevision and a hash of Signature, so that other settings give another cache.";
+	container         Sig                := /Templates/Signature_T(CachePath, CachePath + '/signature.txt', Signature, strlen('/0Dictionary.dms'))
+	,   Descr = "The signature in the folder of the cache (signature.txt, next to 0Dictionary.dms), which Make_Final_Network writes.";
+	parameter<bool>   IsWritten          := Sig/IsChecked && ExistingFile('', expand(., CachePath + '/0Dictionary.dms')) != ''
+	,   Descr = "Is there an OSM network cache with the current signature? GeoDMS writes the dictionary of the mmd last, so a cache whose writing was interrupted counts as missing.";
+	container         ForBatch           : Descr = "IsWritten for batch/UpdateAll.cmd, without a metadata file beside it (as GenerateOutput/ForBatch)."
+	{
+		container ExportSettings { container MetaInfo; }
+		parameter<string> CacheState := IsWritten ? 'written' : 'missing', StorageName = "%LocalDataProjDir%/batch_log/osm_cache.txt", StorageType = "str"
+		,   Descr = "written or missing, in batch_log/osm_cache.txt; batch/UpdateAll.cmd makes the cache only when it is missing.";
+	}
+
+	unit<uint32> Make_Final_Network := Final_Network_src, Descr = "Writes the final OSM network to the mmd cache CachePath, with its signature beside it (Sig)."
+	,   StorageName = "=CachePath"
+	,   ExplicitSuppliers = "Sig/ForWriting"
+	{
+		attribute<rdc>      geometry        (arc) := Final_Network_src/geometry;
+		attribute<roadType> roadType_rel          := Final_Network_src/roadType_rel;
+		attribute<km_hr>    maxspeed              := Final_Network_src/maxspeed;
+		attribute<string>   OSM_id                := Final_Network_src/OSM_id;
+		attribute<bool>     IsOneDirection        := Final_Network_src/IsOneDirection;
+	}
+
+	// A read-only mmd reader may not declare sub-items (ObjectVision/GeoDMS#1245): the dictionary of the cache defines them (and checks their
+	// value types on reading, see 0Dictionary.dms in the mmd). So Read_Final_Network is the bare reader; Final_Network passes on the five stored
+	// attributes and adds the derived ones, under the same name and paths, so that Network_Car, Network_Cycling, Network_Walking and the
+	// templates stay unchanged.
+	unit<uint32>      Read_Final_Network
+	:   StorageName = "=PropValue(Make_Final_Network, 'StorageName')"
+	,   StorageReadOnly = "true"
+	,   Descr = "Bare reader of the OSM network cache; it declares nothing, the dictionary of the mmd supplies geometry, roadType_rel, maxspeed, OSM_id and IsOneDirection.";
+
+	unit<uint32> Final_Network := Read_Final_Network, Descr = "The final OSM network as read from the cache, with the derived speeds and the flags for the car, cycling and walking networks."
+	{
+		attribute<rdc>      geometry                   (arc) := Read_Final_Network/geometry;
+		attribute<roadType> roadType_rel                     := Read_Final_Network/roadType_rel;
+		attribute<km_hr>    maxspeed                         := Read_Final_Network/maxspeed;
+		attribute<string>   OSM_id                           := Read_Final_Network/OSM_id;
+		attribute<bool>     IsOneDirection                   := Read_Final_Network/IsOneDirection;
+		attribute<string>   roadType_label                   := roadType/label[roadType_rel];
+		attribute<km_hr>    freeflow_speed_cycling           := const(ModelParameters/CyclingSpeed_kmhr,.);
+		attribute<km_hr>    freeflow_speed_walking           := const(ModelParameters/WalkingSpeed_kmhr,.);
+		attribute<km_hr>    congestion_speed_Morning     := const(null_f, ., km_hr); // OSM congestion is not used, but this placeholder keeps all templates working.
+		attribute<km_hr>    congestion_speed_Afternoon        := const(null_f, ., km_hr); // OSM congestion is not used, but this placeholder keeps all templates working.
+		attribute<km_hr>    congestion_speed_Evening := const(null_f, ., km_hr); // OSM congestion is not used, but this placeholder keeps all templates working.
+		
+		attribute<bool>     isPartOfCarNetwork               := roadType/IsPartOfCarNetwork[roadType_rel];
+		attribute<bool>     isPartOfCyclingNetwork           := roadType/isPartOfBikeNetwork[roadType_rel];
+		attribute<bool>     isPartOfWalkingNetwork           := roadType/isPartOfPedestrianNetwork[roadType_rel];
+		
+		container Connectiveness
+		{
+			unit<uint32>       src                   := ..;
+			attribute<rdc>     point           (src) := first_point(src/geometry);
+			attribute<rdc>     nextpoint       (src) := last_point(src/geometry);
+			
+			unit<uint32> pointset : = union_unit(src,src)
+			{
+				attribute<rdc>  point           := union_data(., ../point, ../nextpoint);
+				attribute<bool> IsInMainNetwork := isNull(rlookup(point, NodesNotConnected/point));
+				attribute<src>  ArcNr           := value(ID(.) % #(src), src);
+			}
+			
+			unit<uint32> NodeSet := unique(pointset/point)
+			,	DialogData = "Values"
+			,	DialogType = "Map"
+			{
+				attribute<rdc> values;
+			}
+
+			attribute<NodeSet> F1              (src) := rlookup(point,     NodeSet/Values);
+			attribute<NodeSet> F2              (src) := rlookup(nextpoint, NodeSet/Values);
+		
+			unit<uint32> networks := connected_parts(F1, F2) // All networks, including the subnetworks.
+			{
+				attribute<uint32>   nr_nodes   := sum(const(1, NodeSet, uint32), part_rel);
+				parameter<uint32>   MaxNrNodes := max(networks/nr_nodes);
+				parameter<networks> main       := rlookup(MaxNrNodes, nr_nodes); // assumption: the network with the most nodes is the relevant network
+			}
+
+			unit<uint32> NodesNotConnected := select_with_org_rel(networks/part_rel <> networks/main)
+			{
+				attribute<Geography/rdc> point := NodeSet/Values[org_rel];
+			}
+			attribute<bool>    IsInMainNetwork (src) := all(pointset/IsInMainNetwork, pointset/ArcNr);
+		}
+	}
+
+	unit<uint32> Network_Car := select_with_org_rel(Final_Network/isPartOfCarNetwork), Descr = "The OSM links that cars may use, with the attributes that the network templates expect."
+	{
+		attribute<rdc>      geometry              (arc) := Final_Network/geometry[org_rel];
+		attribute<roadType> roadType_rel                := Final_Network/roadType_rel[org_rel];
+		attribute<string>   OSM_id                      := Final_Network/OSM_id[org_rel];
+		attribute<string>   roadType_label              := Final_Network/roadType_label[org_rel];
+		attribute<bool>     IsOneDirection              := Final_Network/IsOneDirection[org_rel];
+		
+		attribute<bool>     Connectable                 := roadType_rel != Classifications/OSM/roadType/V/motorway && roadType_rel != Classifications/OSM/roadType/V/motorway_link;
+		attribute<km_hr>    speed_max_car               := Final_Network/maxspeed[org_rel];
+		attribute<km_hr>    speed_max_limit_car         := speed_max_car > ModelParameters/Advanced/CarSpeed_limit_kmhr ? ModelParameters/Advanced/CarSpeed_limit_kmhr : speed_max_car;
+		attribute<km_hr>    speed_max_cycling           := const((0/0)[km_hr],.);
+		attribute<km_hr>    speed_max_walking           := const((0/0)[km_hr],.);
+		// OSM has no congestion: the rush hour speed is the speed limit of the road, capped at the maximum speed of the moment
+		// (ModelParameters/Impl/CongestionTimes/MaxSpeed).
+		parameter<km_hr>    MaxSpeed_Morning        := MakeDefined(rjoin('Morning', ModelParameters/Impl/CongestionTimes/name, ModelParameters/Impl/CongestionTimes/MaxSpeed), 0[km_hr]);
+		parameter<km_hr>    MaxSpeed_Afternoon           := MakeDefined(rjoin('Afternoon', ModelParameters/Impl/CongestionTimes/name, ModelParameters/Impl/CongestionTimes/MaxSpeed), 0[km_hr]);
+		parameter<km_hr>    MaxSpeed_Evening    := MakeDefined(rjoin('Evening', ModelParameters/Impl/CongestionTimes/name, ModelParameters/Impl/CongestionTimes/MaxSpeed), 0[km_hr]);
+		attribute<km_hr>    speed_congested_morning_car := MakeDefined(Final_Network/congestion_speed_Morning[org_rel], MaxSpeed_Morning > 0[km_hr] && speed_max_car > MaxSpeed_Morning ? MaxSpeed_Morning : speed_max_car);
+		attribute<km_hr>    speed_congested_afternoon_car    := MakeDefined(Final_Network/congestion_speed_Afternoon[org_rel], MaxSpeed_Afternoon > 0[km_hr] && speed_max_car > MaxSpeed_Afternoon ? MaxSpeed_Afternoon : speed_max_car);
+		attribute<km_hr>    speed_congested_evening_car    := MakeDefined(Final_Network/congestion_speed_Evening[org_rel], MaxSpeed_Evening > 0[km_hr] && speed_max_car > MaxSpeed_Evening ? MaxSpeed_Evening : speed_max_car);
+		
+		unit<uint32>        MainNetwork                 := select_with_attr_by_cond(., Connectiveness/IsInMainNetwork);
+		
+		container Connectiveness
+		{
+			unit<uint32>             src                   := ..;
+			attribute<Geography/rdc> point           (src) := first_point(src/geometry);
+			attribute<Geography/rdc> nextpoint       (src) := last_point(src/geometry);
+			
+			unit<uint32> pointset : = union_unit(src,src)
+			{
+				attribute<Geography/rdc> point           := union_data(., ../point, ../nextpoint);
+				attribute<bool>          IsInMainNetwork := isNull(rlookup(point, NodesNotConnected/point));
+				attribute<src>           ArcNr           := value(ID(.) % #(src), src);
+			}
+			
+			unit<uint32> NodeSet := unique(pointset/point)
+			,	DialogData = "Values"
+			,	DialogType = "Map"
+			{
+				attribute<Geography/rdc> values;
+			}
+
+			attribute<NodeSet>       F1              (src) := rlookup(point,     NodeSet/Values);
+			attribute<NodeSet>       F2              (src) := rlookup(nextpoint, NodeSet/Values);
+		
+			unit<uint32> networks := connected_parts(F1, F2) // All networks, including the subnetworks.
+			{
+				attribute<uint32>   nr_nodes   := sum(const(1, NodeSet, uint32), part_rel);
+				parameter<uint32>   MaxNrNodes := max(networks/nr_nodes);
+				parameter<networks> main       := rlookup(MaxNrNodes, nr_nodes); // assumption: the network with the most nodes is the relevant network
+			}
+
+			unit<uint32> NodesNotConnected := select_with_org_rel(networks/part_rel <> networks/main)
+			{
+				attribute<Geography/rdc> point := NodeSet/Values[org_rel];
+			}
+			attribute<bool>          IsInMainNetwork (src) := all(pointset/IsInMainNetwork, pointset/ArcNr);
+		}
+	}
+	unit<uint32> Network_Cycling := select_with_org_rel(Final_Network/isPartOfCyclingNetwork), Descr = "The OSM links that cyclists may use, at CyclingSpeed_kmhr."
+	{
+		attribute<rdc>    geometry              (arc) := Final_Network/geometry[org_rel];
+		attribute<classifications/OSM/roadType> roadType_rel := Final_Network/roadType_rel[org_rel];
+		attribute<string> OSM_id                      := Final_Network/OSM_id[org_rel];
+		attribute<string> roadType_label              := Final_Network/roadType_label[org_rel];
+		attribute<bool>   IsOneDirection              := const(FALSE,.);
+		attribute<bool>   Connectable                 := roadType_rel != Classifications/OSM/roadType/V/motorway && roadType_rel != Classifications/OSM/roadType/V/motorway_link;
+		
+		attribute<km_hr>  speed_max_car               := const((0/0)[km_hr],.);
+		attribute<km_hr>  speed_max_limit_car         := const((0/0)[km_hr],.);
+		attribute<km_hr>  speed_max_cycling           := Final_Network/freeflow_speed_cycling[org_rel];
+		attribute<km_hr>  speed_max_walking           := const((0/0)[km_hr],.);
+		attribute<km_hr>  speed_congested_morning_car := const((0/0)[km_hr],.);
+		attribute<km_hr>  speed_congested_afternoon_car    := const((0/0)[km_hr],.);
+		attribute<km_hr>  speed_congested_evening_car    := const((0/0)[km_hr],.);
+		
+		unit<uint32>      MainNetwork                 := select_with_attr_by_cond(., Connectiveness/IsInMainNetwork);
+		
+		container Connectiveness
+		{
+			unit<uint32>             src                   := ..;
+			attribute<Geography/rdc> point           (src) := first_point(src/geometry);
+			attribute<Geography/rdc> nextpoint       (src) := last_point(src/geometry);
+			
+			unit<uint32> pointset : = union_unit(src,src)
+			{
+				attribute<Geography/rdc> point           := union_data(., ../point, ../nextpoint);
+				attribute<bool>          IsInMainNetwork := isNull(rlookup(point, NodesNotConnected/point));
+				attribute<src>           ArcNr           := value(ID(.) % #(src), src);
+			}
+			
+			unit<uint32> NodeSet := unique(pointset/point)
+			,	DialogData = "Values"
+			,	DialogType = "Map"
+			{
+				attribute<Geography/rdc> values;
+			}
+
+			attribute<NodeSet>       F1              (src) := rlookup(point,     NodeSet/Values);
+			attribute<NodeSet>       F2              (src) := rlookup(nextpoint, NodeSet/Values);
+		
+			unit<uint32> networks := connected_parts(F1, F2) // All networks, including the subnetworks.
+			{
+				attribute<uint32>   nr_nodes   := sum(const(1, NodeSet, uint32), part_rel);
+				parameter<uint32>   MaxNrNodes := max(networks/nr_nodes);
+				parameter<networks> main       := rlookup(MaxNrNodes, nr_nodes); // assumption: the network with the most nodes is the relevant network
+			}
+
+			unit<uint32> NodesNotConnected := select_with_org_rel(networks/part_rel <> networks/main)
+			{
+				attribute<Geography/rdc> point := NodeSet/Values[org_rel];
+			}
+			attribute<bool>          IsInMainNetwork (src) := all(pointset/IsInMainNetwork, pointset/ArcNr);
+		}
+	}
+	unit<uint32> Network_Walking := select_with_org_rel(Final_Network/isPartOfWalkingNetwork), Descr = "The OSM links that pedestrians may use."
+	{
+		attribute<rdc>    geometry              (arc) := Final_Network/geometry[org_rel];
+		attribute<classifications/OSM/roadType> roadType_rel := Final_Network/roadType_rel[org_rel];
+		attribute<string> OSM_id                      := Final_Network/OSM_id[org_rel];
+		attribute<string> roadType_label              := Final_Network/roadType_label[org_rel];
+		attribute<bool>   IsOneDirection              := const(FALSE,.);
+
+		attribute<bool>   Connectable                 := roadType_rel != Classifications/OSM/roadType/V/motorway && roadType_rel != Classifications/OSM/roadType/V/motorway_link;
+		attribute<km_hr>  speed_max_car               := const((0/0)[km_hr],.);
+		attribute<km_hr>  speed_max_limit_car         := const((0/0)[km_hr],.);
+		attribute<km_hr>  speed_max_cycling           := const((0/0)[km_hr],.);
+		attribute<km_hr>  speed_max_walking           := Final_Network/freeflow_speed_walking[org_rel];
+		attribute<km_hr>  speed_congested_morning_car := const((0/0)[km_hr],.);
+		attribute<km_hr>  speed_congested_afternoon_car    := const((0/0)[km_hr],.);
+		attribute<km_hr>  speed_congested_evening_car    := const((0/0)[km_hr],.);
+		attribute<km_hr>  speed_congested_pedestrian  := const((0/0)[km_hr],.);
+		
+		unit<uint32>      MainNetwork                 := select_with_attr_by_cond(., Connectiveness/IsInMainNetwork);
+		
+		container Connectiveness
+		{
+			unit<uint32>             src                   := ..;
+			attribute<Geography/rdc> point           (src) := first_point(src/geometry);
+			attribute<Geography/rdc> nextpoint       (src) := last_point(src/geometry);
+			
+			unit<uint32> pointset : = union_unit(src,src)
+			{
+				attribute<Geography/rdc> point           := union_data(., ../point, ../nextpoint);
+				attribute<bool>          IsInMainNetwork := isNull(rlookup(point, NodesNotConnected/point));
+				attribute<src>           ArcNr           := value(ID(.) % #(src), src);
+			}
+			
+			unit<uint32> NodeSet := unique(pointset/point)
+			,	DialogData = "Values"
+			,	DialogType = "Map"
+			{
+				attribute<Geography/rdc> values;
+			}
+
+			attribute<NodeSet>       F1              (src) := rlookup(point,     NodeSet/Values);
+			attribute<NodeSet>       F2              (src) := rlookup(nextpoint, NodeSet/Values);
+		
+			unit<uint32> networks := connected_parts(F1, F2) // All networks, including the subnetworks.
+			{
+				attribute<uint32>   nr_nodes   := sum(const(1, NodeSet, uint32), part_rel);
+				parameter<uint32>   MaxNrNodes := max(networks/nr_nodes);
+				parameter<networks> main       := rlookup(MaxNrNodes, nr_nodes); // assumption: the network with the most nodes is the relevant network
+			}
+
+			unit<uint32> NodesNotConnected := select_with_org_rel(networks/part_rel <> networks/main)
+			{
+				attribute<Geography/rdc> point := NodeSet/Values[org_rel];
+			}
+			attribute<bool>          IsInMainNetwork (src) := all(pointset/IsInMainNetwork, pointset/ArcNr);
+		}
+	}
+	
+	container OSM_Networks_Export
+	{
+		parameter<string> Generate := Car/Generate + Cycling/Generate + Walking/Generate;
+		
+		container Car := Write2Gpkg_T(Network_Car, 'Car')
+		{
+			parameter<string> Generate := 'Ready', ExplicitSuppliers = "Network";
+		}
+		container Cycling := Write2Gpkg_T(Network_Cycling, 'Cycling')
+		{
+			parameter<string> Generate := 'Ready', ExplicitSuppliers = "Network";
+		}
+		container Walking := Write2Gpkg_T(Network_Walking, 'Walking')
+		{
+			parameter<string> Generate := 'Ready', ExplicitSuppliers = "Network";
+		}
+	
+		Template Write2Gpkg_T
+		{
+			unit<uint32>      domain;
+			parameter<string> Mode;
+			
+			unit<uint32> Network := domain
+			, StorageName = "='%LocalDataProjDir%/OSM/'+Mode+'_network_'+file_date+'.gpkg'"
+			, StorageType = "gdalwrite.vect" 
+			{
+				attribute<Geography/rdc> geometry   (arc) := domain/geometry;
+				attribute<string>        OSM_id           := domain/OSM_id;
+				attribute<classifications/OSM/roadType> roadType_rel := domain/roadType_rel;
+				attribute<string>        roadType_label   := domain/roadType_label;
+				attribute<km_hr>         car_freeflow     := domain/speed_max_car;
+				attribute<km_hr>         cycling_freeflow := domain/speed_max_cycling;
+				attribute<km_hr>         walking_freeflow := domain/speed_max_walking;
+				attribute<km_hr>         cs_morning       := domain/speed_congested_morning_car;
+				attribute<km_hr>         cs_afternoon          := domain/speed_congested_afternoon_car;
+				attribute<km_hr>         cs_evening       := domain/speed_congested_evening_car;
+			}
+			
+		}
+	}
+}

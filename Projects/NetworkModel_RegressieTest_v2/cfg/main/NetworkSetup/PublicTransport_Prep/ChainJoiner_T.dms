@@ -1,0 +1,315 @@
+Template ChainJoiner_T : Descr = "Joins the chains of type LeftStr through a transfer to the rides (or chains) of type RightStr into chains of type LeftStr+RightStr, with their price, and keeps the Pareto front per pair of boarding and alighting event, first NS station and tariff units of the train journey."
+{
+	unit<uint32>      Left;
+	unit<uint32>      Right;
+	unit<uint32>      Transfers;
+	
+	parameter<string> LeftStr;
+	parameter<string> RightStr;
+	////
+	parameter<bool>   HasLeft_RO                       := IsDefined(strpos(LeftStr , 'R'));
+	parameter<bool>   HasRight_RO                      := IsDefined(strpos(RightStr, 'R'));
+	parameter<bool>   HasLeft_NS                       := IsDefined(strpos(LeftStr , 'L'));
+	parameter<bool>   HasRight_NS                      := IsDefined(strpos(RightStr, 'L'));
+	parameter<bool>   Has_RO                           := HasLeft_RO || HasRight_RO;
+	parameter<bool>   Has_NS                           := HasLeft_NS || HasRight_NS;
+	parameter<bool>   HasBoth                          := Has_RO && Has_NS;
+	
+	parameter<bool>   NS_transfer_possible             := HasLeft_NS && HasRight_NS;
+	parameter<bool>   NS_through_fare_certain          := right(LeftStr, 1)=='L' && left(RightStr, 1)=='L';
+	parameter<bool>   RO_transfer_possible             := HasLeft_RO && HasRight_RO;
+
+	parameter<Time>   MaxTransferTimeWithinFareJourney := convert(/ModelParameters/Advanced/MaxTransferTimeForBoardingSurcharge,s_f)[Time];
+	parameter<uint32> NS_MaxTariffUnits                := #NS_FareByTariffUnits - 1u, Descr = "The highest number of tariff units of the NS fare list; a train journey over more pays the NS fare of this number.";
+	parameter<uint32> Table_MaxTariffUnits             := #TariffUnitNumbers - 1u, Descr = "The highest number of tariff units of the tables of TariffUnitFares; a train journey over more pays the fare of the table for this number.";
+	parameter<uint32> TrainJourney_TE_KeyMax           := max_elem(NS_MaxTariffUnits, Table_MaxTariffUnits), Descr = "The highest number of tariff units of a train journey that the Pareto groups tell apart (TE_key); from there on a next train pays the same, because both fare lists end there.";
+	// until when the left chain can continue its OV-chip journey, measured at the arrival of the right ride: 0 when that moment has passed
+	// or when the left chain has no OV-chip ride (Last_RO_AlightTime null, a chain of rides on a fixed fare only).
+	parameter<string> Left_RO_WindowEnd                := 'iif(MakeDefined(left_rel->Last_RO_AlightTime + MaxTransferTimeWithinFareJourney, 0[Time]) > right_rel->To_Time_rel, left_rel->Last_RO_AlightTime + MaxTransferTimeWithinFareJourney, 0[Time])';
+
+
+	container StartCalc0 {parameter<string> ChainName := Leftstr+RightStr;}
+	container         StartCalc                        := PhaseContainer(StartCalc0, 'Start calculating '+string(StartCalc0/ChainName)+' for '+BlockDomain/name[BlockDomain_id]);
+	
+	// The combinations of left chain and transfer that already exceed MaxPTTime with the shortest right ride are dropped before the second join,
+	// with the same valid chains as a result (IsJourneyLongerThanAllowed tests the same sum), and so are those whose transfer is too short after
+	// the last ride of the left chain: after metro, train or ferry a transfer lasts at least GradeSeparatedMinTransferTime.
+	unit<uint64> Join_Left_Transf0 := join_equal_values_uint64(Left/uq_c_ToTime_Stop_rel, Transfers/uq_c_Exit_rel)
+	, Descr = "Joins every left chain to the transfers that start at its arrival (time and stop)."
+	{
+		attribute<Left>      Left_rel           := first_rel;
+		attribute<Transfers> Transfers_rel      := second_rel;
+		attribute<bool>      CanStayWithinMaxPT := Left_rel -> traveltime + Transfers_rel -> Transfer_Time + MinRightTraveltime <= convert(/ModelParameters/MaxPTTime, s);
+		attribute<bool>      FitsLeftRide       := Transfers_rel -> IsLongEnoughForGradeSeparated || MakeDefined(Modes/IsStreetLevel[Left_rel -> Mode_rel], 1b) == 1b
+		, Descr = "Is the transfer long enough after the last ride of the left chain? Always after a ride boarded at street level (Modes/IsStreetLevel; a ride of unknown level counts as one), else when it lasts at least GradeSeparatedMinTransferTime.";
+	}
+	parameter<s>      MinRightTraveltime               := #Right > 0 ? min(Right/traveltime) : 0[s]
+	, Descr = "The shortest right ride, for the early cutoff on MaxPTTime. With an empty Right, as for an OD pair when no ride of this type reaches the stops of the destination, it is 0 instead of the largest value, so that the sum does not overflow; the join with Right is empty then anyway.";
+	unit<uint64> Join_Left_Transf := select_with_org_rel(Join_Left_Transf0/CanStayWithinMaxPT && Join_Left_Transf0/FitsLeftRide)
+	{
+		attribute<Left>      Left_rel      := org_rel -> Left_rel;
+		attribute<Transfers> Transfers_rel := org_rel -> Transfers_rel;
+
+		// a preselection before the join with Right. The rows of a group board the same right rides at the same moment, from the same
+		// boarding event; they differ only in what the chain has paid, in its travel time (a flex ride or a trip surcharge adds time) and in
+		// how its fare journeys can still continue. A row that another row of its group beats or equals on all of that gives no better chain
+		// with any right ride. Price_S, Price_O and Price_F are only ever added, so their sum suffices, with the time costs Price_T when the
+		// front chooses on Price_augm; when it chooses on Price, Price_T only breaks ties and stays out. The boarding fare Price_I is not added
+		// (RO_continuation_allowed takes the highest). A chain with an open NS journey is compared only with chains with the same NS fare and
+		// the same last NS alighting time (NS_key and its mirror), because whether a next NS ride continues the journey or starts a new one
+		// depends on both, and the two outcomes land in different Pareto groups. With GradeSeparatedMinTransferTime, whether the transfer lasts
+		// that long is part of the group as well, because a right ride by metro, train or ferry needs it. TrainState says whether a next train
+		// continues the train journey of the chain, or a next regional train shares its boarding fare (Valid1/TrainState). The tariff
+		// units of a train journey that a next train can continue part the groups as well (TE_key): the fare of a next train depends on them,
+		// and not monotonically, so they cannot be a criterion. At most seven criteria: pareto_optimal_eps takes eight.
+		attribute<uint64>    Group_key     := ='((uint64(combine_data(c_FromTS_ReboardTS, Left_rel -> uq_c_FromTime_Stop_rel, Transfers_rel -> uq_c_Reboard_rel)) * uint64(#NS_Stations + 1) + uint64(MakeDefined(uint32(Left_rel -> First_NS_Station), #NS_Stations))) * uint64(TrainJourney_TE_KeyMax + 1u) + uint64(TE_key))'
+		                                       + (ModelParameters/Advanced/GradeSeparatedMinTransferTime > 0[min_f] ? ' * 2u64 + uint64(Transfers_rel -> IsLongEnoughForGradeSeparated)' : '')
+		, IntegrityCheck = "float64(#uq_c_FromTime_Stop) * float64(#uq_c_FromTime_Stop) * float64(#NS_Stations + 1) * float64(TrainJourney_TE_KeyMax + 1u) * 2.0 < 1.8e19";
+		attribute<s>         TravelTime    := Left_rel -> traveltime + Transfers_rel -> Transfer_Time;
+		attribute<Ct>        Price_Added   := ='Left_rel -> Price_S + Left_rel -> Price_F' + (HasLeft_RO ? ' + Left_rel -> Price_O' : '') + (/Classifications/ChainJoinerParetoAttr_Candidates/IsPriceFinal ? '' : ' + Left_rel -> Price_T + Transfers_rel -> Time_cost')
+		, Descr = "The parts of the price that later rides only add to: Price_S, Price_F, with a regional ride Price_O, and when the front chooses on Price_augm the time costs of the chain and its transfer.";
+		attribute<Ct>        Price_I       := =HasLeft_RO ? 'Left_rel -> Price_I' : 'const(0[Ct], .)';
+		attribute<Time>      RO_state      := MakeDefined(sub_or_null(impl/LastArrivalMoment, Left_rel -> Last_RO_AlightTime), impl/LastArrivalMoment), Descr = "The time from the last alighting from a regional ride with the OV-chip to the end of the time window, or the whole window without such a ride; less is better, because a next regional ride can then continue the fare journey.";
+		attribute<uint8>     TrainState    := Left_rel -> TrainJourney_TE > 0u && IsDefined(Left_rel -> Last_Train_AlightTime) ? 0b : Left_rel -> Last_RO_IsTrain ? 1b : 2b
+		, Descr = "How a next train can continue the fare of the left chain, less is better, as Valid1/TrainState.";
+		attribute<uint32>    TE_key        := TrainState == 0b ? min_elem(Left_rel -> TrainJourney_TE, TrainJourney_TE_KeyMax) : 0u
+		, Descr = "The tariff units of the train journey that a next train can continue, up to TrainJourney_TE_KeyMax, else 0; part of Group_key, as Valid1/TE_key.";
+		attribute<uint32>    NS_key        := =HasLeft_NS ? 'value(Left_rel -> Price_L, uint32) * 65536u + value(sub_or_null(impl/LastArrivalMoment, Left_rel -> Last_NS_AlightTime), uint32)' : 'const(0u, .)'
+		, Descr = "The NS fare of the open NS journey and the time from its last NS alighting to the end of the time window, in one number; NS_key and NS_key_rev together keep only rows with the same value."
+		, IntegrityCheck = "not(HasLeft_NS) || all(value(sub_or_null(impl/LastArrivalMoment, Left_rel -> Last_NS_AlightTime), uint32) < 65536u)";
+		attribute<uint32>    NS_key_rev    := Max_NS_key - NS_key;
+		attribute<bool>      IsParetoOptimal := ='pareto_optimal_eps(Group_key, TravelTime, Price_Added, 0.0'
+		                                       + (HasLeft_RO ? ', Price_I, 0.0, RO_state, 0.0' : '')
+		                                       + (HasLeft_NS ? ', NS_key, 0.0, NS_key_rev, 0.0' : '')
+		                                       + (HasLeft_RO ? ', TrainState, 0.0' : '')
+		                                       + ')';
+	}
+	parameter<uint32> Max_NS_key                       := #Join_Left_Transf > 0u64 ? max(Join_Left_Transf/NS_key) : 0u;
+	unit<uint64>      c_FromTS_ReboardTS               := combine_unit_uint64(uq_c_FromTime_Stop, uq_c_FromTime_Stop), Descr = "The key of a pair (boarding event of a left chain, reboard event of its transfer).";
+	unit<uint64> Join_Left_Transf_Pareto := select_with_org_rel(Join_Left_Transf/IsParetoOptimal), Descr = "The left chains with a transfer that no other row of their group beats (Join_Left_Transf/IsParetoOptimal)."
+	{
+		attribute<Left>      Left_rel      := org_rel -> Left_rel;
+		attribute<Transfers> Transfers_rel := org_rel -> Transfers_rel;
+	}
+
+	unit<uint64> Join_LeftT_Right := join_equal_values_uint64(Join_Left_Transf_Pareto/transfers_rel->uq_c_Reboard_rel, Right/uq_c_FromTime_Stop_rel), Descr = "Joins every left chain plus transfer to the right rides that board where the transfer ends; this set holds all possible paths, from which Valid1 keeps the Pareto front per pair of boarding and alighting event, first NS station and tariff units of the train journey."
+	{
+		attribute<Left>      Left_rel                   := first_rel -> Left_rel;
+		attribute<Transfers> Transfers_rel              := first_rel -> Transfers_rel;
+		attribute<Right>     Right_rel                  := second_rel;
+					
+		attribute<uq_c_FromTime_Stop> uq_c_FromTime_Stop_rel := left_rel -> uq_c_FromTime_Stop_rel;
+		attribute<uq_c_ToTime_Stop> uq_c_ToTime_Stop_rel := right_rel -> uq_c_ToTime_Stop_rel;
+		attribute<Stops>     From_Stop_rel              := value(uq_c_FromTime_Stop_rel -> values % uint64(#Stops), Stops);
+		attribute<Stops>     To_Stop_rel                := value(uq_c_ToTime_Stop_rel   -> Values % uint64(#Stops), Stops);
+		
+		attribute<s>         Traveltime                 := Left_rel -> traveltime + Transfers_rel -> Transfer_Time + Right_rel -> traveltime;
+		attribute<Modes>     to_Mode_rel                := Right_rel -> Mode_rel;
+		attribute<Modes>     Mode_rel                   := to_Mode_rel, Descr = "Last mode_rel";
+
+		attribute<bool>      FitsRightRide              := Transfers_rel -> IsLongEnoughForGradeSeparated || MakeDefined(Modes/IsStreetLevel[to_Mode_rel], 1b) == 1b
+		, Descr = "Is the transfer long enough before the right ride? Always before a ride boarded at street level (Modes/IsStreetLevel; a ride of unknown level counts as one), else when it lasts at least GradeSeparatedMinTransferTime. Join_Left_Transf0/FitsLeftRide tested the left ride.";
+		attribute<bool>      IsTravelToSameStop         := from_Stop_rel == To_Stop_rel;
+		attribute<bool>      IsJourneyLongerThanAllowed := Traveltime > convert(/ModelParameters/MaxPTTime, s);
+		attribute<bool>      Is_valid_connection        := NOT(IsTravelToSameStop) && NOT(IsJourneyLongerThanAllowed) && FitsRightRide;
+
+		unit<uint64> Valid1 := select(is_valid_connection)
+		{
+			attribute<s>             TravelTime                      := collect_by_cond(., Join_LeftT_Right/TravelTime);
+			
+			attribute<Left>          Left_rel                        := collect_by_cond(., Join_LeftT_Right/Left_rel);
+			attribute<Transfers>     Transfers_rel                   := collect_by_cond(., Join_LeftT_Right/Transfers_rel);
+			attribute<Right>         Right_rel                       := collect_by_cond(., Join_LeftT_Right/Right_rel);
+			
+			// a train journey, rides by train with transfers of at most MaxTransferTimeWithinFareJourney in between, pays as one journey, as
+			// 9292 prices it: each train costs the fare of its own agency over the tariff units of the train journey up to and including the ride,
+			// minus that fare over the units before it (TrainJourney_TE). A regional train within a train journey so pays no boarding fare of its
+			// own, and NS after a regional train pays the difference of the NS fares. A bus after such a journey pays no new boarding fare on 9292,
+			// so the price of the regional train counts as paid boarding fare, up to the boarding fare of the ride (Price_I_InTrainJourney).
+			attribute<bool>          TrainContinues                  := ='Left_rel->TrainJourney_TE > 0u && Left_rel->Last_Train_AlightTime + MaxTransferTimeWithinFareJourney >= Right_rel->From_Time_rel' + (HasRight_RO ? ' && Right_rel->Last_RO_IsTrain' : '')
+			, Descr = "Does the right ride continue the train journey of the left chain: a train with the OV-chip that boards within MaxTransferTimeWithinFareJourney after the train that the left chain ends with?"
+			, Source = "Staatsblad 2017, 76, nota van toelichting: since 20-03-2013 a transfer between NS and a regional train agency charges no new boarding fare (Kamerstukken II 2012/13, 23 645, nr. 523), as advised in Het spoor naar slagkracht, June 2011, chapter 7 (bijlage bij Kamerstukken II 2010/11, 23 645, nr. 475); prices of 9292 for 16 and 17-11-2026 of train journeys over NS and Arriva in Groningen and Limburg or the Valleilijn, and over two trains of Arriva in Groningen";
+			attribute<uint32>        TE_InTrainJourney               := Left_rel->TrainJourney_TE + Right_rel->TrainJourney_TE, Descr = "The tariff units of the train journey of the left chain plus those of the right ride.";
+			attribute<TariffUnitFaresByTable> TableTE_Before_rel     := =HasRight_RO ? 'combine_data(TariffUnitFaresByTable, Right_rel->TariffUnitFareTable_rel, value(min_elem(Left_rel->TrainJourney_TE, Table_MaxTariffUnits), TariffUnitNumbers))' : 'const(null_u, .)';
+			attribute<TariffUnitFaresByTable> TableTE_With_rel       := =HasRight_RO ? 'combine_data(TariffUnitFaresByTable, Right_rel->TariffUnitFareTable_rel, value(min_elem(TE_InTrainJourney, Table_MaxTariffUnits), TariffUnitNumbers))' : 'const(null_u, .)';
+			attribute<Ct>            Price_O_InTrainJourney          := =HasRight_RO
+					? 'IsDefined(Right_rel->TariffUnitFareTable_rel) ? TariffUnitFaresByTable/Fare_ct[TableTE_With_rel] - TariffUnitFaresByTable/Fare_ct[TableTE_Before_rel]'
+					+ ' : IsDefined(Right_rel->PricePerTariffUnit) ? rounded_convert(Right_rel->PricePerTariffUnit * (max_elem(float32(TE_InTrainJourney)[km], Right_rel->MinFareDistance) - max_elem(float32(Left_rel->TrainJourney_TE)[km], Right_rel->MinFareDistance)), Ct)'
+					+ ' : Right_rel->Price_O'
+					: 'const(0[Ct], .)'
+			, Descr = "The price of the right regional train when it continues the train journey (TrainContinues), with no boarding fare of its own: the fare of its table per tariff unit (TariffUnitFares), or its kilometre fare per tariff unit with the minimum of its rule, over the units of the journey with the ride minus that over the units before it; between stations without tariff units its kilometre fare.";
+			attribute<bool>          RO_continuation_allowed         := =RO_transfer_possible ? 'Left_rel->Last_RO_AlightTime + MaxTransferTimeWithinFareJourney >= Right_rel->BoardingTime_RO && (Left_rel->Last_RO_IsTrain || NOT(Right_rel->IsTrainRide))' : 'const(false,. )'
+			, Descr = "Does the right ride continue the OV-chip journey of the left chain, without a new boarding fare? Yes if it boards within MaxTransferTimeWithinFareJourney after the last regional ride with the OV-chip; a regional train only after a regional train. A regional train that continues a train journey pays no boarding fare of its own (TrainContinues), and a ride after it shares the boarding fare that the journey counts as paid (Price_I_InTrainJourney)."
+			, Source = "DOVA, Uitvoeringsregels 2026 (bijlage 1 van het Convenant Landelijk Tarievenkader OV), versie 3 september 2025, artikel 5 onder d; prices of 9292 for 17-11-2026";
+			attribute<bool>          Last_RO_IsTrain                 :=
+					= RO_transfer_possible ? 'IsDefined(Right_rel->Last_RO_AlightTime) ? Right_rel->Last_RO_IsTrain : Left_rel->Last_RO_IsTrain'
+					: HasRight_RO          ? 'Right_rel->Last_RO_IsTrain'
+					: 'Left_rel->Last_RO_IsTrain'
+			, Descr = "Is the last regional ride with the OV-chip of the chain a regional train? Kept through rides with NS and rides on a fixed fare, as Last_RO_AlightTime.";
+			attribute<Ct>            Price_I_InTrainJourney          :=
+					= RO_transfer_possible ? 'min_elem(max_elem(Left_rel->price_I, Right_rel->price_I), Left_rel->price_I + Price_O_InTrainJourney)'
+					: HasRight_RO          ? 'min_elem(Right_rel->price_I, Price_O_InTrainJourney)'
+					: 'const(0[Ct], .)'
+			, Descr = "The boarding fare that the chain counts as paid when the right regional train continues the train journey (TrainContinues): the highest of the left chain and the ride, but at most the price of the ride (Price_O_InTrainJourney) above that of the left chain, so that a next regional ride with the OV-chip shares it."
+			, Source = "prices of 9292 for 16 and 17-11-2026 of a bus after a train journey over NS and Arriva Noord, Assen to Kollum and to Bellingwolde";
+			attribute<Ct>            Price_I                         :=
+					= RO_transfer_possible ? 'TrainContinues ? Price_I_InTrainJourney : RO_continuation_allowed ? max_elem(Left_rel->price_I, Right_rel->price_I) : Left_rel->price_I + Right_rel->price_I'
+					: HasLeft_RO           ? 'Left_rel->price_I'
+					: HasRight_RO          ? 'TrainContinues ? Price_I_InTrainJourney : Right_rel->price_I'
+					: 'const(0[Ct], .)';
+			attribute<Ct>            Price_O                         :=
+					= RO_transfer_possible ? 'Left_rel->Price_O + (TrainContinues ? Price_O_InTrainJourney - (Price_I_InTrainJourney - Left_rel->price_I) : Right_rel->Price_O)'
+					: HasLeft_RO  ? 'Left_rel->Price_O'
+					: HasRight_RO ? 'TrainContinues ? Price_O_InTrainJourney - Price_I_InTrainJourney : Right_rel->Price_O'
+					: 'const(0[Ct], .)';
+			attribute<Ct>            Price_T                         := Left_rel->Price_T + Transfers_rel->Time_cost + Right_rel->Price_T;
+			attribute<Ct>            Price_S                         := Left_rel->Price_S + Right_rel->Price_S, Descr = "The prices per ride of the chain, apart from the boarding fare and the through NS fare: the trip surcharge of special trains (OD_L/Price_S) and the fixed fares per ride (OD_R/Price_S).";
+			
+			// These intermediate steps are only needed with NS_transfer_possible, to recalculate the train ticket.
+			attribute<c_NS_start_end> c_NS_start_end_rel := =NS_transfer_possible  ? 'combine_data(c_NS_start_end, left_rel ->First_NS_Station, right_rel-> Last_NS_Station)' : 'const(null_u, .)';
+					
+			attribute<TariffUnitsMatrix> TariffUnitsMatrix_rel       := =NS_transfer_possible ? 'rlookup(c_NS_start_end_rel, TariffUnitsMatrix/c_NS_start_end_rel)' : 'const(null_u, .)';
+			attribute<uint32>        TE_NS_through                   := =NS_transfer_possible ? 'TariffUnitsMatrix/impedance[TariffUnitsMatrix_rel]' : 'const(0u, .)', Descr = "The tariff units from the first NS station of the left chain to the last of the right ride.";
+			attribute<Ct>            Price_NS                        := =NS_transfer_possible
+					? 'Left_rel->NS_TE_before > 0u'
+					+ ' ? NS_FareByTariffUnits/Price_ct[value(min_elem(Left_rel->NS_TE_before + TE_NS_through, NS_MaxTariffUnits), NS_FareByTariffUnits)] - NS_FareByTariffUnits/Price_ct[value(min_elem(Left_rel->NS_TE_before, NS_MaxTariffUnits), NS_FareByTariffUnits)]'
+					+ ' : TariffUnitsMatrix/Price_ct[TariffUnitsMatrix_rel]'
+					: 'const(0[Ct], .)'
+			, Descr = "The through NS fare from the first NS station of the left chain to the last of the right ride; after a train journey of NS_TE_before tariff units the NS fare over these units plus those of the NS journey minus the NS fare over these units.";
+			attribute<Ct>            Right_Price_L                   := =HasRight_NS
+					? 'TrainContinues'
+					+ ' ? NS_FareByTariffUnits/Price_ct[value(min_elem(TE_InTrainJourney, NS_MaxTariffUnits), NS_FareByTariffUnits)] - NS_FareByTariffUnits/Price_ct[value(min_elem(Left_rel->TrainJourney_TE, NS_MaxTariffUnits), NS_FareByTariffUnits)]'
+					+ ' : Right_rel->Price_L'
+					: 'const(0[Ct], .)'
+			, Descr = "The NS fare of the right ride without a through NS fare: when it continues the train journey (TrainContinues), the NS fare over the units of the journey with the ride minus the NS fare over the units before it, else the NS fare of the ride.";
+
+			attribute<bool>          NS_transfer_allowed             := =NS_transfer_possible ? 'Left_rel->Last_NS_AlightTime + MaxTransferTimeWithinFareJourney >= Right_rel->BoardingTime_NS' : 'const(false,. )';
+			attribute<bool>          NS_through_fare_cheaper         := =NS_transfer_possible ? NS_through_fare_certain ?'const(true, .)':'NS_transfer_allowed && IsDefined(Price_NS) && Price_NS < Left_rel->Price_L + Right_Price_L' : 'const(false,. )';
+			attribute<Ct>            Price_L                         := =NS_through_fare_certain ? 'Price_NS' : NS_transfer_possible ? 'NS_through_fare_cheaper ? Price_NS : Right_Price_L' : HasLeft_NS ? 'Left_rel->Price_L' : HasRight_NS ? 'Right_Price_L' :'const(0[Ct], .)';
+			attribute<Ct>            Price_F_inherited               := ='Left_rel->Price_F' + (strlen(RightStr) > 1 ? '+ Right_rel->Price_F' : ''), Descr = "Final costs inherited from left and right sources";
+			attribute<Ct>            Price_F                         := =NS_through_fare_certain or not(NS_transfer_possible) ? 'Price_F_inherited' : 'NS_through_fare_cheaper ? Price_F_inherited : Price_F_inherited + Left_rel->Price_L', Descr = "Final costs, not subject to subsequent recalculation";
+			attribute<Ct>            Price                           := = (Has_RO ? 'Price_O + Price_I ':'')+(HasBoth?'+':'')+(Has_NS?'Price_L':'')+(HasLeft_NS?' + Price_F':'')+' + Price_S', Descr = "The price to pay.";
+			attribute<Ct>            Price_augm                      := Price + Price_T;
+
+			attribute<uint32>        TrainJourney_TE                 :=
+					= HasRight_NS ? 'NS_through_fare_cheaper ? Left_rel->NS_TE_before + TE_NS_through : TrainContinues ? TE_InTrainJourney : Right_rel->TrainJourney_TE'
+					: 'TrainContinues ? TE_InTrainJourney : Right_rel->TrainJourney_TE'
+			, Descr = "The tariff units of the train journey that the chain ends with, 0 when it does not end with a train; with a through NS fare those before the NS journey plus those of the NS journey.";
+			attribute<uint32>        NS_TE_before                    :=
+					= HasRight_NS ? 'NS_through_fare_cheaper ? Left_rel->NS_TE_before : TrainContinues ? Left_rel->TrainJourney_TE : 0u'
+					: 'Left_rel->NS_TE_before'
+			, Descr = "The tariff units of the train journey before the open NS journey of the chain, after which a through NS fare is the difference of two NS fares (Price_NS).";
+			attribute<uint8>         TrainState                      := TrainJourney_TE > 0u && IsDefined(Right_rel->Last_Train_AlightTime) ? 0b : Last_RO_IsTrain ? 1b : 2b
+			, Descr = "A criterion of the Pareto selection (Classifications/ChainJoinerParetoAttr), less is better: 0 when the chain ends with a train whose train journey a next train can continue (TrainContinues), 1 when its last regional ride with the OV-chip is a regional train, after which a next regional train shares the boarding fare (RO_continuation_allowed), else 2.";
+			attribute<uint32>        TE_key                          := TrainState == 0b ? min_elem(TrainJourney_TE, TrainJourney_TE_KeyMax) : 0u
+			, Descr = "The tariff units of the train journey that a next train can continue (TrainState 0), up to TrainJourney_TE_KeyMax, else 0. The fare of a next train depends on them, and not monotonically, so they part the groups of Part_key instead of being a criterion.";
+					
+			attribute<Time>          remaining_time_excl_NS_transfer :=
+				= HasRight_NS ? 'MakeDefined(sub_or_null(impl/LastArrivalMoment, right_rel->Last_NS_AlightTime + MaxTransferTimeWithinFareJourney), 0[Time])'
+				: HasLeft_NS ? 'MakeDefined(sub_or_null(impl/LastArrivalMoment, iif(left_rel->Last_NS_AlightTime + MaxTransferTimeWithinFareJourney > right_rel->To_Time_rel, left_rel->Last_NS_AlightTime + MaxTransferTimeWithinFareJourney, 0[Time])), 0[Time])'
+				: 'const(impl/LastArrivalMoment, .)';
+				
+			// A right ride on a fixed fare (Last_RO_AlightTime null) passes the OV-chip journey of the left chain on, like a ride with NS.
+			attribute<Time>          remaining_time_excl_RO_transfer :=
+				= RO_transfer_possible ? 'MakeDefined(sub_or_null(impl/LastArrivalMoment, IsDefined(right_rel->Last_RO_AlightTime) ? right_rel->Last_RO_AlightTime + MaxTransferTimeWithinFareJourney : ' + Left_RO_WindowEnd + '), 0[Time])'
+				: HasRight_RO ? 'MakeDefined(sub_or_null(impl/LastArrivalMoment, MakeDefined(right_rel->Last_RO_AlightTime + MaxTransferTimeWithinFareJourney, 0[Time])), 0[Time])'
+				: HasLeft_RO ? 'MakeDefined(sub_or_null(impl/LastArrivalMoment, ' + Left_RO_WindowEnd + '), 0[Time])'
+				: 'const(impl/LastArrivalMoment, .)';
+			
+			attribute<uq_c_FromTime_Stop> uq_c_FromTime_Stop_rel := Left_rel ->uq_c_FromTime_Stop_rel;
+			attribute<uq_c_ToTime_Stop> uq_c_ToTime_Stop_rel := Right_rel->uq_c_ToTime_Stop_rel;
+			attribute<c_FromTS_ToTS> OD_pair_key                     := combine_data(c_FromTS_ToTS, uq_c_FromTime_Stop_rel, uq_c_ToTime_Stop_rel);
+
+
+			// The first NS station of the current NS journey; the NS price of an extension at a through fare depends on it.
+			attribute<NS_Stations>   First_NS_Station                :=
+				= NS_through_fare_certain ? 'left_rel ->First_NS_Station'
+				: NS_transfer_possible    ? 'NS_through_fare_cheaper ? left_rel ->First_NS_Station : Right_rel->First_NS_Station'
+				: HasRight_NS             ? 'right_rel->First_NS_Station'
+				: HasLeft_NS              ? 'left_rel->First_NS_Station'
+				: 'const(null_u,.)';
+			// The group of the Pareto selection: the OD pair, the first NS station and the tariff units of the train journey (TE_key). Two chains
+			// with a different first station can swap order in price after an extension with NS, because the through fare is degressive, so grouping
+			// on the OD pair alone would keep block fronts that are too expensive. Two chains with a different number of tariff units in the train
+			// journey can swap order after an extension with a train in the same way, because a next train pays its fare over the whole train
+			// journey minus that over the units before it. A chain without NS station counts as a station of its own. With
+			// GradeSeparatedMinTransferTime the level of the last ride parts the groups as well, as in Join_Left_Transf_Pareto/Group_key: after a
+			// ride boarded at street level every transfer fits, after metro, train or ferry only one of at least that time (FitsLeftRide), so a
+			// chain that ends with a bus can still make a transfer that a chain ending with a train at the same stop and moment, and dominating it on
+			// price or another criterion, cannot.
+			// The grouping is a 64-bit key that pareto_optimal_eps uses directly.
+			attribute<uint8>         LastRideLevel                   := MakeDefined(Modes/IsStreetLevel[Right_rel->Mode_rel], 1b), Descr = "1 when the last ride of the chain is boarded at street level (Modes/IsStreetLevel; a ride of unknown level counts as one), else 0; part of Part_key with GradeSeparatedMinTransferTime.";
+			attribute<uint64>        Part_key                        := ='((uint64(OD_pair_key) * uint64(#NS_Stations + 1) + uint64(MakeDefined(uint32(First_NS_Station), #NS_Stations))) * uint64(TrainJourney_TE_KeyMax + 1u) + uint64(TE_key))'
+			                                                            + (ModelParameters/Advanced/GradeSeparatedMinTransferTime > 0[min_f] ? ' * 2u64 + uint64(LastRideLevel)' : '')
+			, IntegrityCheck = "float64(#uq_c_FromTime_Stop) * float64(#uq_c_ToTime_Stop) * float64(#NS_Stations + 1) * float64(TrainJourney_TE_KeyMax + 1u) * 2.0 < 1.8e19";
+
+			unit<uint8>              ParetoAttr                      := ChainJoinerParetoAttr;
+			// pareto_optimal_eps keeps per group the rows that no other row dominates, with a relative epsilon per criterion (Classifications/../EpsilonExpr; 0 = exact).
+			attribute<bool>          Pareto_condition                := ='pareto_optimal_eps(Part_key, ' + asList(ParetoAttr/ParetoArgs, ', ') + ')';
+		}
+		attribute<bool>      Valid_pareto_optimal       := recollect_by_cond(is_valid_connection,  Valid1/pareto_condition, false);
+		attribute<Valid1>    Valid1_rel                 := recollect_by_cond(is_valid_connection, ID(Valid1));
+	}
+
+	container x
+	: Descr = "Workaround for a deadlock (ObjectVision/GeoDMS#965)."
+	, URL = "https://github.com/ObjectVision/GeoDMS/issues/965"
+	{
+		unit<uint32> Result := select_uint32(Join_LeftT_Right/valid_pareto_optimal)
+		, Descr = "The valid chains of this type that are Pareto-optimal per pair of boarding and alighting event, first NS station and tariff units of the train journey."
+		{
+			attribute<Left>        Left_rel                := collect_by_cond(., Join_LeftT_Right/Left_rel);
+			attribute<Right>       Right_rel               := collect_by_cond(., Join_LeftT_Right/Right_rel);
+			attribute<Join_LeftT_Right/Valid1> Valid1_rel := collect_by_cond(., Join_LeftT_Right/Valid1_rel);
+			
+			parameter<uint32>      ModeFactor              := Left/ModeFactor * Right/ModeFactor, Descr = "16 to the power of the number of rides of this chain, the product of left and right (16 for one ride, OD_R/Result and OD_L/Result); a next chain joiner with this chain on the right shifts the ModeCode of the left chain by ModeFactor.";
+			attribute<uint32>      ModeCode                := Left_rel -> ModeCode * Right/ModeFactor + Right_rel -> ModeCode, Descr = "The modes of the rides (Classifications/GTFS_Modes/CodeDigits) as a uint32, the left part shifted by the ModeFactor of the right, composed only for the remaining chains to save calculation time.";
+			attribute<Modes>       Mode_rel                := Right_rel -> Mode_rel;
+
+			attribute<NS_Stations> First_NS_Station        : Descr = "The first NS station of the chain, kept to recalculate the NS fare afterwards.",
+			                                                 = Valid1_rel->First_NS_Station;
+			attribute<NS_Stations> Last_NS_Station         : Descr = "The last NS station of the chain, kept to recalculate the NS fare afterwards.",
+			                                                 =	= HasRight_NS ? 'Right_rel->Last_NS_Station'
+			                                                     : HasLeft_NS ? 'Left_rel->Last_NS_Station'
+			                                                     : 'const(null_u,.)';
+			
+			attribute<uq_c_FromTime_Stop> uq_c_FromTime_Stop_rel := Left_rel ->uq_c_FromTime_Stop_rel;
+			attribute<uq_c_ToTime_Stop> uq_c_ToTime_Stop_rel := Right_rel->uq_c_ToTime_Stop_rel;
+			
+			attribute<s>           TravelTime              := collect_by_cond(., Join_LeftT_Right/TravelTime);
+			
+			attribute<Ct>          Price_I                 := Valid1_rel->Price_I;
+			attribute<Ct>          Price_O                 := Valid1_rel->Price_O;
+			attribute<Ct>          Price_F                 := Valid1_rel->Price_F;
+			attribute<Ct>          Price_L                 := Valid1_rel->Price_L;
+			attribute<Ct>          Price_T                 := Valid1_rel->Price_T;
+			attribute<Ct>          Price_S                 := Valid1_rel->Price_S;
+			attribute<Ct>          Price                   := Valid1_rel->Price  ;
+			
+			attribute<Ct>          Price_augm              := Price + Price_T, Descr = "The price to pay plus the costs of travel and waiting time that has no price.";
+			attribute<dam>         TravelDist_Bus          := Left_rel -> TravelDist_Bus   + Right_rel -> TravelDist_Bus;
+			attribute<dam>         TravelDist_Metro        := Left_rel -> Traveldist_Metro + Right_rel -> Traveldist_Metro;
+			attribute<dam>         TravelDist_Tram         := Left_rel -> Traveldist_Tram  + Right_rel -> Traveldist_Tram;
+			attribute<dam>         TravelDist_Rail         := Left_rel -> Traveldist_Rail  + Right_rel -> Traveldist_Rail;
+			attribute<dam>         TravelDist_Ferry        := Left_rel -> Traveldist_Ferry + Right_rel -> Traveldist_Ferry;
+			// TravelTime is the time of the rides plus that of the transfers between them, walking and waiting (Transfers/Walking_time and
+			// WaitingAtStop_time); a transfer from or to metro, train or ferry lasts at least GradeSeparatedMinTransferTime. The rest of
+			// TravelTime is the time in the vehicle and the extra time per boarding of a flex ride or a trip surcharge, which is in PTWaitTime
+			// (OD_extra_attributen).
+			attribute<Transfers>   Transfers_rel           := Valid1_rel -> Transfers_rel, Descr = "The transfer between the left chain and the right ride.";
+			attribute<s>           TransferWalkTime        := Left_rel -> TransferWalkTime + Transfers_rel -> Walking_time + Right_rel -> TransferWalkTime, Descr = "Walking at the transfers of the chain.";
+			attribute<s>           PTWaitTime              := Left_rel -> PTWaitTime + Transfers_rel -> WaitingAtStop_time + Right_rel -> PTWaitTime, Descr = "Waiting at the transfers of the chain, and the extra time per boarding of its flex rides and trains with a trip surcharge.";
+
+			attribute<Time>        Last_NS_AlightTime      := =HasRight_NS ? 'Right_rel->Last_NS_AlightTime' : 'Left_rel->Last_NS_AlightTime', Descr = "The last alighting time from a ride with NS, kept through regional rides, to check whether a following ride with NS continues the same fare journey (NS_transfer_allowed).";
+			attribute<Time>        Last_RO_AlightTime      := =RO_transfer_possible ? 'MakeDefined(Right_rel->Last_RO_AlightTime, Left_rel->Last_RO_AlightTime)' : HasRight_RO ? 'Right_rel->Last_RO_AlightTime' : 'Left_rel->Last_RO_AlightTime'
+			, Descr = "The last alighting time from a regional ride with the OV-chip, kept through NS rides and rides on a fixed fare, to check whether a following regional ride continues the same fare journey (RO_continuation_allowed).";
+			attribute<bool>        Last_RO_IsTrain         := Valid1_rel->Last_RO_IsTrain, Descr = "Is the last regional ride with the OV-chip of the chain a regional train? Only then does a next regional train that does not continue a train journey share its boarding fare (RO_continuation_allowed).";
+			attribute<uint32>      TrainJourney_TE         := Valid1_rel->TrainJourney_TE, Descr = "The tariff units of the train journey that the chain ends with, 0 when it does not end with a train (TrainContinues).";
+			attribute<uint32>      NS_TE_before            := Valid1_rel->NS_TE_before, Descr = "The tariff units of the train journey before the open NS journey of the chain (Price_NS).";
+			attribute<Time>        Last_Train_AlightTime   := Right_rel->Last_Train_AlightTime, Descr = "The alighting time of the train that the chain ends with, null when it does not end with a train, to check whether a next train continues the train journey (TrainContinues).";
+		}
+	}
+	
+	container         Fence                            := PhaseContainer(x, 'Calculated: '+StartCalc/ChainName+' for keten '+BlockDomain/name[BlockDomain_id]);
+	unit<uint32>      Result                           := Fence/Result;
+}

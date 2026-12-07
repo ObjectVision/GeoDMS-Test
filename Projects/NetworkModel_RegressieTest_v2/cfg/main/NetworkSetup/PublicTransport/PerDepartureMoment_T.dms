@@ -1,0 +1,723 @@
+Template PerDepartureMoment_T : Descr = "Calculates for one departure moment of an origin block the options per OD pair of the component of the run (pre-transport, public transport chain and post-transport, or the direct trip of a direct component), keeps their Pareto front and writes it as csv or parquet."
+{
+	parameter<uint32> inTime;
+	parameter<string> inTime_string;
+	///
+	parameter<min_f>  Max_V_Time  := /ModelParameters/Impl/PT_Max_V_Time
+	,	Descr = "The longest pre-transport leg that can still be valid (the largest Max*Time limit on network time plus the start and parking times in the leg), which bounds the window of public transport departures; too wide is harmless, too narrow drops combinations.";
+	unit<uint8>       ParetoAttr  := Classifications/OutputParetoAttr; // with NeedsCar and NeedsBike
+	// The public transport chains of this part of the block (PublicTransport/PerPart/<part>/PT_InBlock) that depart within the window of
+	// pre-transport plus waiting at home, from the departure moment inTime on. A chain that departs before inTime can never pass
+	// IsWaitingTimeValid, so the lower bound only removes rows that would otherwise be coupled to all pre-transport legs.
+	attribute<bool>   Within_VW_Window_SelectionCriterium (PT_InBlock) := PT_InBlock/From_Time_rel >= inTime[Time] && PT_InBlock/From_Time_rel <= inTime + convert(Max_V_Time, s_f)[Time] + ModelParameters/Advanced/MaxWaitingTimeAtOrigin;
+	
+	unit<uint64> Within_VW_Window := select(Within_VW_Window_SelectionCriterium)
+	, Descr = "The public transport chains of the block that depart within the window of pre-transport plus waiting at home."
+	{
+		attribute<ct>            Price                := collect_by_cond(., Within_VW_Window_SelectionCriterium, PT_InBlock/Price);
+		attribute<ct>            Price_augm           := collect_by_cond(., Within_VW_Window_SelectionCriterium, PT_InBlock/Price_augm);
+		attribute<s>             Traveltime           := collect_by_cond(., Within_VW_Window_SelectionCriterium, PT_InBlock/Traveltime);
+		attribute<uint32>        ModeCode             := collect_by_cond(., Within_VW_Window_SelectionCriterium, PT_InBlock/ModeCode);
+		// The mode letters per ride, decoded from the uint32 ModeCode of the chain cache once per distinct code.
+		unit<uint32> UqModeCode := unique_uint32(ModeCode)
+		{
+			unit<uint8>       CD       := /Classifications/GTFS_Modes/CodeDigits;
+			attribute<string> ModeUsed := CD/abbr[value(values / 65536u % 16u, CD)] + CD/abbr[value(values / 4096u % 16u, CD)] + CD/abbr[value(values / 256u % 16u, CD)] + CD/abbr[value(values / 16u % 16u, CD)] + CD/abbr[value(values % 16u, CD)];
+		}
+		attribute<string>        ModeUsed             := UqModeCode/ModeUsed[rlookup(ModeCode, UqModeCode/values)];
+		
+		attribute<c_Time_Places> c_FromTime_Place_rel := collect_by_cond(., Within_VW_Window_SelectionCriterium, PT_InBlock/c_FromTime_Place_rel);
+		attribute<c_Time_Places> c_ToTime_Place_rel   := collect_by_cond(., Within_VW_Window_SelectionCriterium, PT_InBlock/c_ToTime_Place_rel);
+		attribute<Places>        From_Place_rel       := value(c_FromTime_Place_rel % uint64(#Places), Places);
+		attribute<Time>          From_Time_rel        := value(c_FromTime_Place_rel / uint64(#Places), Time);
+
+		attribute<dam>           TravelDist_Bus       := collect_by_cond(., Within_VW_Window_SelectionCriterium, PT_InBlock/TravelDist_Bus);
+		attribute<dam>           Traveldist_Metro     := collect_by_cond(., Within_VW_Window_SelectionCriterium, PT_InBlock/Traveldist_Metro);
+		attribute<dam>           Traveldist_Tram      := collect_by_cond(., Within_VW_Window_SelectionCriterium, PT_InBlock/Traveldist_Tram);
+		attribute<dam>           Traveldist_Rail      := collect_by_cond(., Within_VW_Window_SelectionCriterium, PT_InBlock/Traveldist_Rail);
+		attribute<dam>           Traveldist_Ferry     := collect_by_cond(., Within_VW_Window_SelectionCriterium, PT_InBlock/Traveldist_Ferry);
+		attribute<s>             TransferWalkTime     := collect_by_cond(., Within_VW_Window_SelectionCriterium, PT_InBlock/TransferWalkTime);
+		attribute<s>             PTWaitTime           := collect_by_cond(., Within_VW_Window_SelectionCriterium, PT_InBlock/PTWaitTime);
+		// The source row of every option, to trace an option back (only requested in the OD pair mode, OD_Output).
+		attribute<PT_InBlock>    PT_InBlock_rel       := collect_by_cond(., Within_VW_Window_SelectionCriterium, id(PT_InBlock));
+	}
+
+	unit<uint64> Add_V_to_PT := join_equal_values_uint64(V/To_Place_rel, Within_VW_Window/From_Place_rel)
+	, Descr = "Couples every pre-transport leg (V) to the chains of the window that depart from the stop where the leg ends, with waiting at home before the leg; IsValid keeps the combinations that catch the departure within the limits."
+	{
+		attribute<V>             V_rel                        := first_rel; //debug
+		attribute<Within_VW_Window> PT_rel := second_rel; //debug
+		attribute<Places>        Place_rel                    := X_rel; //debug
+
+		attribute<Time>          V_From_Time_rel_org          := const(inTime[Time],V)[V_rel], Descr = "The departure moment at the origin, before any waiting at home.";
+		attribute<Time>          V_To_Time_rel_org            := V_From_Time_rel_org + V_time[Time];
+		
+		attribute<Time>          V_From_Time_rel              := V_From_Time_rel_org + WaitingTime_rel, Descr = "The departure from the origin after waiting at home: the departure moment plus the wait, so that the pre-transport leg arrives at the stop at the departure of the chain.";
+		attribute<Places>        V_From_Place_rel             := V/From_Place_rel[V_rel];
+		attribute<c_Time_Places> V_c_fromTime_Place_rel       := combine_data(c_Time_Places, V_From_Time_rel, V_From_Place_rel);
+		
+		attribute<Time>          PT_From_Time_rel             := Within_VW_Window/From_Time_rel[PT_rel];
+		attribute<Places>        PT_From_Place_rel            := Within_VW_Window/From_Place_rel[PT_rel];
+		attribute<Stops>         PT_From_Stop_rel             := Places/Stop_rel[PT_From_Place_rel];
+		attribute<c_Time_Places> PT_c_fromTime_Place_rel      := Within_VW_Window/c_fromTime_Place_rel[PT_rel];
+		attribute<c_Time_Places> PT_c_toTime_Place_rel        := Within_VW_Window/c_toTime_Place_rel[PT_rel];
+		
+		attribute<c_Time_Stops>  PT_c_fromTime_Stop_rel       := combine_data(c_Time_Stops, PT_From_Time_rel, PT_From_Stop_rel);
+		attribute</SourceData/Infrastructure/GTFS/RelevantSelection/ScheduledLinks> IsPT_departureEvent_ActualPT0 := rlookup(PT_c_fromTime_Stop_rel, /SourceData/Infrastructure/GTFS/RelevantSelection/ScheduledLinks/c_fromTime_Stop_rel), Descr = "The scheduled link that departs from the first stop at the departure time of the chain, so that the chain starts with an actual departure and not with waiting or a transfer.";
+		attribute<bool>          IsPT_departureEvent_ActualPT := IsDefined(IsPT_departureEvent_ActualPT0);
+		
+		attribute<Time>          WaitingStart_Time_rel        := V_To_Time_rel_org;
+		attribute<Time>          WaitingEnd_Time_rel          := value(PT_c_fromTime_Place_rel / uint64(#Places), Time);
+		// Arrival at the stop no later than the departure; arriving exactly at the departure is allowed, as for a transfer (CreateTransfers_T:
+		// Transfer_Time >= Walking_Time), so that from an origin with access time 0 the departure at the departure moment itself counts.
+		attribute<bool>          IsWaitingTimeValid           := WaitingStart_Time_rel <= WaitingEnd_Time_rel;
+		
+		attribute<s>             V_time_wo_Penalty            := V/impedance[V_rel];
+		attribute<s>             V_time_net                   := V/impedance_net[V_rel], Descr = "Network travel time of the pre-transport without start and parking time, which IsVTimeNotTooLong tests.";
+		attribute<Modes>         V_mode_rel                   := V/Mode_rel[V_rel];
+		attribute<VN_ModeClasses/Uq> V_ModeClass_rel := V/ModeClass_rel[V_rel];
+		attribute<ct>            V_price                      := V/Price[V_rel];
+		attribute<bool>          NeedsBike                    := VN_ModeClasses/Uq/NeedsBike[V_ModeClass_rel];
+		attribute<s>             V_time                       := V_time_wo_Penalty; // the start and parking times are in the leg itself (ODMatrix/Duration_seconds_ext)
+		
+		attribute<Time>          WaitingTime_rel              := MakeDefined(sub_or_null(WaitingEnd_Time_rel, WaitingStart_Time_rel), 0[Time]);
+		attribute<s>             W_time                       := WaitingTime_rel[s];
+		
+		attribute<c_Time_Places> c_fromTime_Place_rel         := V_c_fromTime_Place_rel;
+		attribute<c_Time_Places> c_toTime_Place_rel           := PT_c_toTime_Place_rel;
+
+		// The pre-transport counts in Price like the direct trip of the same mode: cycling with IncludeCyclingCostsInPrice, walking with
+		// IncludeWalkingCostsInPrice.
+		attribute<bool>          V_PriceCounts                := (ModelParameters/Advanced/IncludeCyclingCostsInPrice && V_mode_rel == Modes/v/Cycling) || (ModelParameters/Advanced/IncludeWalkingCostsInPrice && V_mode_rel == Modes/v/Walking);
+		attribute<ct>            Price_V                      := V_PriceCounts ? V_price : 0[ct], Descr = "The part of Price for the pre-transport: V_price if it counts (V_PriceCounts), otherwise 0; in the output as PretransPrice.";
+		attribute<ct>            Price                        := Within_VW_Window/Price[PT_rel] + Price_V;
+		attribute<ct>            Price_augm                   := Within_VW_Window/Price_augm[PT_rel] + V_price;
+		attribute<s>             PT_time                      := Within_VW_Window/Traveltime[PT_rel];
+		attribute<s>             TransferWalkTime             := Within_VW_Window/TransferWalkTime[PT_rel], Descr = "Walking at the transfers of the chain, part of PT_time.";
+		attribute<s>             PTWaitTime                   := Within_VW_Window/PTWaitTime[PT_rel], Descr = "Waiting at the transfers of the chain and the extra time per boarding of its flex rides and trains with a trip surcharge, part of PT_time.";
+		attribute<string>        ModeUsed                     := VN_ModeClasses/Uq/name[V_ModeClass_rel] + '_' + Within_VW_Window/ModeUsed[PT_rel];
+		attribute<s>             Traveltime                   := (uint16(ModelParameters/Advanced/IncludeWaitingAtHomeInTravelTime) * W_time) + V_time + PT_time;
+		
+		attribute<dam>           TravelDist_V                 := V/Distance[V_rel];
+		attribute<dam>           TravelDist_Bus               := Within_VW_Window/TravelDist_Bus[PT_rel];
+		attribute<dam>           Traveldist_Metro             := Within_VW_Window/Traveldist_Metro[PT_rel];
+		attribute<dam>           Traveldist_Tram              := Within_VW_Window/Traveldist_Tram[PT_rel];
+		attribute<dam>           Traveldist_Rail              := Within_VW_Window/Traveldist_Rail[PT_rel];
+		attribute<dam>           Traveldist_Ferry             := Within_VW_Window/Traveldist_Ferry[PT_rel];
+		
+		attribute<bool>          IsVTimeNotTooLong            := switch(
+		                                                             case(V_mode_rel == Modes/v/Walking, V_time_net <= convert(ModelParameters/MaxWalkingTime_Org2Stops, s))
+		                                                             , case(V_mode_rel == Modes/v/Cycling, V_time_net <= convert(ModelParameters/MaxCyclingTime_Org2Stops, s))
+		                                                             , FALSE
+		                                                         );
+		attribute<bool>          IsValid                      := WaitingTime_rel <= ModelParameters/Advanced/MaxWaitingTimeAtOrigin && IsWaitingTimeValid && IsVTimeNotTooLong && IsPT_departureEvent_ActualPT;
+		
+		unit<uint64> Result := select(IsValid)
+		{
+			attribute<c_Time_Places> c_fromTime_Place_rel := collect_by_cond(., ../IsValid, ../c_fromTime_Place_rel);
+			attribute<c_Time_Places> c_toTime_Place_rel   := collect_by_cond(., ../IsValid, ../c_toTime_Place_rel);
+			attribute<Places>        To_Place_rel         := value(c_ToTime_Place_rel % uint64(#Places), Places);
+			
+			attribute<s>             W_time               := collect_by_cond(., ../IsValid, ../W_time), Descr = "Waiting at home";
+			attribute<s>             V_time               := collect_by_cond(., ../IsValid, ../V_time);
+			attribute<s>             PT_time              := collect_by_cond(., ../IsValid, ../PT_time);
+			attribute<s>             TransferWalkTime     := collect_by_cond(., ../IsValid, ../TransferWalkTime);
+			attribute<s>             PTWaitTime           := collect_by_cond(., ../IsValid, ../PTWaitTime);
+			
+			attribute<ct>            Price                := collect_by_cond(., ../IsValid, ../Price);
+			attribute<ct>            Price_V              := collect_by_cond(., ../IsValid, ../Price_V);
+			attribute<ct>            Price_augm           := collect_by_cond(., ../IsValid, ../Price_augm);
+			attribute<s>             Traveltime           := collect_by_cond(., ../IsValid, ../Traveltime);
+			attribute<string>        ModeUsed             := collect_by_cond(., ../IsValid, ../ModeUsed);
+			attribute<bool>          NeedsBike            := collect_by_cond(., ../IsValid, ../NeedsBike);
+			attribute<Modes>         V_mode_rel           := collect_by_cond(., ../IsValid, ../V_mode_rel);
+
+			attribute<dam>           TravelDist_V         := collect_by_cond(., ../IsValid, ../TravelDist_V);
+			attribute<dam>           TravelDist_Bus       := collect_by_cond(., ../IsValid, ../TravelDist_Bus);
+			attribute<dam>           Traveldist_Metro     := collect_by_cond(., ../IsValid, ../Traveldist_Metro);
+			attribute<dam>           Traveldist_Tram      := collect_by_cond(., ../IsValid, ../Traveldist_Tram);
+			attribute<dam>           Traveldist_Rail      := collect_by_cond(., ../IsValid, ../Traveldist_Rail);
+			attribute<dam>           Traveldist_Ferry     := collect_by_cond(., ../IsValid, ../Traveldist_Ferry);
+			attribute<Add_V_to_PT>   VPT_rel              := collect_by_cond(., ../IsValid, id(..)), Descr = "The row of Add_V_to_PT (only requested in the OD pair mode, OD_Output).";
+
+			// The front of the combinations per origin and arrival place of the chain, exact, on the criteria of the final front. Every
+			// post-transport leg from that place adds the same price and time to each of them, so a combination outside this front stays
+			// dominated after the coupling and is not coupled at all; of exact duplicates the first stays, as in the final front. The final
+			// front applies its epsilon in two condensations, so that its result can shift within that epsilon.
+			attribute<OD_code>       OrgArrival_key       := combine_data(OD_code, second_rel(c_fromTime_Place_rel), To_Place_rel);
+			unit<uint64>             uq_OrgArrival        := unique(OrgArrival_key);
+			attribute<uq_OrgArrival> uq_OrgArrival_rel    := rlookup(OrgArrival_key, uq_OrgArrival/values);
+			attribute<bool>          IsFront              := ='pareto_optimal(uq_OrgArrival_rel, ' + asList(ParetoAttr/Name, ', ') + ')';
+		}
+
+		unit<uint64> Front := select(Result/IsFront)
+		, Descr = "The valid combinations of pre-transport and chain in the front of their origin and arrival place (Result/IsFront), which Add_N_to_VPT couples to the post-transport."
+		{
+			attribute<Result>        Result_rel           := collect_by_cond(., Result/IsFront, id(Result));
+			attribute<Places>        To_Place_rel         := collect_by_cond(., Result/IsFront, Result/To_Place_rel);
+			attribute<s>             Traveltime           := collect_by_cond(., Result/IsFront, Result/Traveltime);
+		}
+	}
+
+	unit<uint64> Add_N_to_VPT := join_equal_values_uint64(Add_V_to_PT/Front/To_Place_rel, N/From_Place_rel)
+	, Descr = "Couples every combination of pre-transport and chain in the front of Add_V_to_PT to the post-transport legs (N) from the place where the chain ends; IsValid keeps those within MaxTravelTime and the post-transport time limits."
+	{
+		attribute<Add_V_to_PT/Front> Front_rel := first_rel;
+		attribute<N>             N_rel                   := second_rel;
+		attribute<Places>        Place_rel               := X_rel; //debug
+
+		// Over all couplings only what IsValid tests; Result derives the other columns for the valid rows.
+		attribute<s>             Traveltime              := Add_V_to_PT/Front/Traveltime[Front_rel] + N/impedance[N_rel];
+		attribute<bool>          IsNTimeNotTooLong   (N) := switch(
+		                                                          case(N/Mode_rel == Modes/v/Walking, N/impedance_net <= convert(ModelParameters/MaxWalkingTime_Stops2Dest, s))
+		                                                        , case(N/Mode_rel == Modes/v/Cycling, N/impedance_net <= convert(ModelParameters/MaxCyclingTime_Stops2Dest, s))
+		                                                        , FALSE
+		                                                    ), Descr = "Is the network travel time of the post-transport leg, without start time, within the limit of its mode?";
+		attribute<bool>          IsValid                 := Traveltime <= /ModelParameters/MaxTravelTime[s] && IsNTimeNotTooLong[N_rel];
+
+		unit<uint64> Result := select(IsValid)
+		{
+			attribute<Add_V_to_PT/Front> Front_rel        := collect_by_cond(., ../IsValid, ../Front_rel);
+			attribute<N>             N_rel                := collect_by_cond(., ../IsValid, ../N_rel);
+			attribute<Add_V_to_PT/Result> PT_rel          := Add_V_to_PT/Front/Result_rel[Front_rel];
+			attribute<s>             Traveltime           := collect_by_cond(., ../IsValid, ../Traveltime);
+
+			attribute<c_Time_Places> PT_c_toTime_Place_rel := Add_V_to_PT/Result/c_toTime_Place_rel[PT_rel];
+			attribute<Time>          PT_To_Time_rel       := value(PT_c_toTime_Place_rel / uint64(#Places), Time);
+			attribute<Time>          N_To_Time_rel        := PT_To_Time_rel + N_time[Time];
+			attribute<s>             N_time               := N/impedance[N_rel];
+			attribute<Modes>         N_mode_rel           := N/Mode_rel[N_rel];
+			attribute<VN_ModeClasses/Uq> N_ModeClass_rel  := N/ModeClass_rel[N_rel];
+			attribute<ct>            N_price              := N/Price[N_rel];
+
+			attribute<c_Time_Places> c_fromTime_Place_rel := Add_V_to_PT/Result/c_fromTime_Place_rel[PT_rel];
+			attribute<c_Time_Places> c_toTime_Place_rel   := combine_data(c_Time_Places, N_To_Time_rel, N/To_Place_rel[N_rel]);
+
+			// The post-transport counts in Price like the pre-transport, except the rent of the OV-fiets, which is paid and so always counts.
+			attribute<bool>          N_PriceCounts        := VN_ModeClasses/Uq/IsOVfiets[N_ModeClass_rel] || (ModelParameters/Advanced/IncludeCyclingCostsInPrice && N_mode_rel == Modes/v/Cycling) || (ModelParameters/Advanced/IncludeWalkingCostsInPrice && N_mode_rel == Modes/v/Walking);
+			attribute<ct>            Price_N              := N_PriceCounts ? N_price : 0[ct], Descr = "The part of Price for the post-transport, like Price_V for the pre-transport (PosttransPrice in the output).";
+			attribute<ct>            Price_V              := Add_V_to_PT/Result/Price_V[PT_rel];
+			attribute<ct>            Price                := Add_V_to_PT/Result/Price[PT_rel] + Price_N;
+			attribute<ct>            Price_augm           := Add_V_to_PT/Result/Price_augm[PT_rel] + N_price;
+			attribute<string>        ModeUsed             := Add_V_to_PT/Result/ModeUsed[PT_rel] + '_' + VN_ModeClasses/Uq/name[N_ModeClass_rel];
+			attribute<bool>          NeedsBike            := Add_V_to_PT/Result/NeedsBike[PT_rel] || VN_ModeClasses/Uq/NeedsBike[N_ModeClass_rel];
+			attribute<Modes>         V_mode_rel           := Add_V_to_PT/Result/V_mode_rel[PT_rel];
+			attribute<s>             W_time               := Add_V_to_PT/Result/W_time[PT_rel], Descr = "Waiting at home";
+			attribute<s>             V_time               := Add_V_to_PT/Result/V_time[PT_rel];
+			attribute<s>             PT_time              := Add_V_to_PT/Result/PT_time[PT_rel];
+			attribute<s>             TransferWalkTime     := Add_V_to_PT/Result/TransferWalkTime[PT_rel];
+			attribute<s>             PTWaitTime           := Add_V_to_PT/Result/PTWaitTime[PT_rel];
+
+			attribute<dam>           TravelDist_V         := Add_V_to_PT/Result/TravelDist_V[PT_rel];
+			attribute<dam>           TravelDist_Bus       := Add_V_to_PT/Result/TravelDist_Bus[PT_rel];
+			attribute<dam>           Traveldist_Metro     := Add_V_to_PT/Result/Traveldist_Metro[PT_rel];
+			attribute<dam>           Traveldist_Tram      := Add_V_to_PT/Result/Traveldist_Tram[PT_rel];
+			attribute<dam>           Traveldist_Rail      := Add_V_to_PT/Result/Traveldist_Rail[PT_rel];
+			attribute<dam>           Traveldist_Ferry     := Add_V_to_PT/Result/Traveldist_Ferry[PT_rel];
+			attribute<dam>           Traveldist_N         := N/distance[N_rel];
+		}
+	}
+	
+	// A run calculates one component: a public transport component only its chains with pre-transport and post-transport (WithPT),
+	// a direct component (WW, CC or Car) only its direct trips. Without WithPT nothing refers to Add_N_to_VPT, so that no chains,
+	// pre-transport or post-transport are calculated.
+	parameter<bool>   WithPT      := /ModelParameters/Impl/WithPT;
+
+	// The direct trips of this departure moment of a direct component: those of the block (Direct_OD, the same at every moment), or for Car
+	// with the time-dependent car trip (ModelParameters/Impl/CarTimeDependent) the car trips of this moment from the cache of this moment.
+	parameter<bool>   CarTD       := /ModelParameters/Impl/CarTimeDependent && /ModelParameters/Impl/AllowDirectCar;
+	parameter<string> TDName      := 'TD' + Time/TemplatableTextShrt[inTime[Time]];
+	parameter<string> CarTD_Cache := '/NetworkSetup/PublicTransport_Prep/Direct/CarPerMoment/' + TDName + '/Read_Car';
+
+	// The block selects its rows from the cache itself and calculates price, front (CarFront_T) and places only for those rows, so that no table
+	// with all rows and their derived attributes stays in memory. The selection works per tile of the cache (64K rows): collect_by_cond reads only
+	// the tiles in which the block has rows. A lookup in the cache (<column>[row]) would first make a contiguous copy of the whole column, per
+	// block, moment and column, which is much slower.
+	attribute<bool>   Org_InBlock (/NetworkSetup/impl/OrgBlockSelections) := /NetworkSetup/impl/OrgBlockSelections/OrgBlock_rel == BlockDomain_id && /NetworkSetup/impl/OrgBlockSelections/OrgPart_rel == Part_rel, Descr = "Whether the origin is in this block, as in ConfigurationPerOrgBlock_T/org.";
+	unit<uint64> CarCache := = CarTD ? CarTD_Cache : 'range(uint64, 0u64, 0u64)'
+	{
+		attribute<bool> InBlock := = CarTD ? '../Org_InBlock[' + CarTD_Cache + '/OrgZone_rel]' : 'const(FALSE, .)';
+	}
+	unit<uint64> CarRows := select(CarCache/InBlock)
+	,	Descr = "The rows of the car cache of this moment for the origins of this block, in the order of the cache."
+	{
+		attribute<s>        impedance := = CarTD ? 'collect_by_cond(., CarCache/InBlock, ' + CarTD_Cache + '/impedance)'   : 'const(0[s], .)';
+		attribute<m_uint32> alt_imp   := = CarTD ? 'collect_by_cond(., CarCache/InBlock, ' + CarTD_Cache + '/alt_imp)'     : 'const(0[m_uint32], .)';
+		attribute</NetworkSetup/PublicTransport_Prep/impl/org> OrgZone_rel := = CarTD ? 'collect_by_cond(., CarCache/InBlock, ' + CarTD_Cache + '/OrgZone_rel)' : 'const(value(null_u, /NetworkSetup/PublicTransport_Prep/impl/org), .)';
+		attribute</NetworkSetup/PublicTransport_Prep/impl/dest> DstZone_rel := = CarTD ? 'collect_by_cond(., CarCache/InBlock, ' + CarTD_Cache + '/DstZone_rel)' : 'const(value(null_u, /NetworkSetup/PublicTransport_Prep/impl/dest), .)';
+		attribute<CarCache> Cache_rel := collect_by_cond(., CarCache/InBlock, id(CarCache)), Descr = "The row of the car cache (only requested in the OD pair mode, OD_Output).";
+	}
+	container         DirectCar   := /NetworkSetup/PublicTransport_Prep/Direct/CarFront_T(CarRows, CarRows/impedance, CarRows/alt_imp, CarRows/OrgZone_rel, CarRows/DstZone_rel);
+	unit<uint64> DirectCar_M := DirectCar/Front
+	{
+		attribute<s>      Duration_seconds := DirectCar/Front/Duration_seconds;
+		attribute<dam>    Distance         := DirectCar/Front/Distance;
+		attribute<ct>     Price            := DirectCar/Front/Price;
+		attribute<ct>     Price_Augm       := DirectCar/Front/Price_Augm;
+		attribute</NetworkSetup/PublicTransport_Prep/impl/Modes> Mode_rel := DirectCar/Front/Mode_rel;
+		attribute<bool>   NeedsCar         := const(TRUE, .);
+		attribute<bool>   NeedsBike        := const(FALSE, .);
+		attribute<Places> From_Place_rel   := rlookup(DirectCar/Front/OrgZone_rel, Places/Origin_rel);
+		attribute<Places> To_Place_rel     := rlookup(DirectCar/Front/DstZone_rel, Places/Dest_rel);
+		attribute<string> ModeUsed         := Modes/name_abbr[Mode_rel] + Modes/name_abbr[Mode_rel];
+	}
+	parameter<string> Direct      := CarTD ? 'DirectCar_M' : 'Direct_OD', Descr = "The direct trips of this departure moment of a direct component: DirectCar_M with CarTD, otherwise Direct_OD.";
+
+	unit<uint64> AllOptions := = WithPT ? 'Add_N_to_VPT/Result' : Direct
+	, Descr = "All options of this departure moment, from which the Pareto front per OD pair is taken in two steps: the chains with pre-transport and post-transport of a public transport component, or the direct trips of a direct component. A direct trip fills the pre-transport columns (V_time, Price_V, TravelDist_V, V_mode_rel), without waiting at home, public transport or post-transport."
+	{
+		attribute<c_Time_Places> c_fromTime_Place_rel := = WithPT ? 'Add_N_to_VPT/Result/c_FromTime_Place_rel' : 'combine_data(c_Time_Places, inTime[Time], ' + Direct + '/From_Place_rel)';
+		attribute<c_Time_Places> c_toTime_Place_rel   := = WithPT ? 'Add_N_to_VPT/Result/c_toTime_Place_rel'   : 'combine_data(c_Time_Places, inTime[Time] + ' + Direct + '/Duration_seconds[Time], ' + Direct + '/To_Place_rel)';
+
+		unit<uint32>             uq_c_FromTime_Place  := unique_uint32(c_fromTime_Place_rel);
+		unit<uint32>             uq_c_ToTime_Place    := unique_uint32(c_toTime_Place_rel);
+
+		attribute<uq_c_FromTime_Place> uq_c_FromTime_Place_rel := rlookup(c_fromTime_Place_rel, uq_c_FromTime_Place/Values);
+		attribute<uq_c_ToTime_Place> uq_c_ToTime_Place_rel := rlookup(c_toTime_Place_rel, uq_c_ToTime_Place/Values);
+
+		attribute<Time>          From_Time_rel        := value(c_FromTime_Place_rel / uint64(#Places), Time);
+		attribute<Places>        From_Place_rel       := value(c_FromTime_Place_rel % uint64(#Places), Places);
+		attribute<Time>          To_Time_rel          := value(c_ToTime_Place_rel / uint64(#Places), Time);
+		attribute<Places>        To_Place_rel         := value(c_ToTime_Place_rel % uint64(#Places), Places);
+
+		attribute<s>             W_time               := = WithPT ? 'Add_N_to_VPT/Result/W_time'           : 'const(0w, ., s)';
+		attribute<s>             V_time               := = WithPT ? 'Add_N_to_VPT/Result/V_time'           : Direct + '/Duration_seconds';
+		attribute<s>             PT_time              := = WithPT ? 'Add_N_to_VPT/Result/PT_time'          : 'const(0w, ., s)';
+		attribute<s>             TransferWalkTime     := = WithPT ? 'Add_N_to_VPT/Result/TransferWalkTime' : 'const(0w, ., s)';
+		attribute<s>             PTWaitTime           := = WithPT ? 'Add_N_to_VPT/Result/PTWaitTime'       : 'const(0w, ., s)';
+		attribute<s>             N_time               := = WithPT ? 'Add_N_to_VPT/Result/N_time'           : 'const(0w, ., s)';
+
+		attribute<ct>            Price                := = WithPT ? 'Add_N_to_VPT/Result/Price'            : Direct + '/Price';
+		attribute<ct>            Price_V              := = WithPT ? 'Add_N_to_VPT/Result/Price_V'          : Direct + '/Price';
+		attribute<ct>            Price_N              := = WithPT ? 'Add_N_to_VPT/Result/Price_N'          : 'const(0w, ., ct)';
+		attribute<ct>            Price_augm           := = WithPT ? 'Add_N_to_VPT/Result/Price_augm'       : Direct + '/Price_Augm';
+		attribute<s>             Traveltime           := = WithPT ? 'Add_N_to_VPT/Result/Traveltime'       : Direct + '/Duration_seconds';
+		attribute<string>        ModeUsed             := = WithPT ? 'Add_N_to_VPT/Result/ModeUsed'         : Direct + '/ModeUsed';
+		// Criteria of the final front when MinimiseCriteria names 'Car' and 'Bike' (Classifications/OwnershipParetoAttr). A public transport
+		// chain needs no car (there is no park-and-ride pre-transport), and a bike only if a pre-transport or post-transport type does.
+		attribute<bool>          NeedsCar             := = WithPT ? 'const(FALSE, .)'                      : Direct + '/NeedsCar';
+		attribute<bool>          NeedsBike            := = WithPT ? (VN_ModeClasses/AnyNeedsBike ? 'Add_N_to_VPT/Result/NeedsBike' : 'const(FALSE, .)') : Direct + '/NeedsBike';
+		// Mode of the pre-transport and post-transport, for the split into walking, cycling and car in the output.
+		attribute<Modes>         V_mode_rel           := = WithPT ? 'Add_N_to_VPT/Result/V_mode_rel'       : Direct + '/Mode_rel';
+		attribute<Modes>         N_mode_rel           := = WithPT ? 'Add_N_to_VPT/Result/N_mode_rel'       : 'const(value(null_b, Modes), .)';
+
+		attribute<dam>           TravelDist_V         := = WithPT ? 'Add_N_to_VPT/Result/TravelDist_V'     : Direct + '/Distance';
+		attribute<dam>           TravelDist_Bus       := = WithPT ? 'Add_N_to_VPT/Result/TravelDist_Bus'   : 'const(0w, ., dam)';
+		attribute<dam>           Traveldist_Metro     := = WithPT ? 'Add_N_to_VPT/Result/Traveldist_Metro' : 'const(0w, ., dam)';
+		attribute<dam>           Traveldist_Tram      := = WithPT ? 'Add_N_to_VPT/Result/Traveldist_Tram'  : 'const(0w, ., dam)';
+		attribute<dam>           Traveldist_Rail      := = WithPT ? 'Add_N_to_VPT/Result/Traveldist_Rail'  : 'const(0w, ., dam)';
+		attribute<dam>           Traveldist_Ferry     := = WithPT ? 'Add_N_to_VPT/Result/Traveldist_Ferry' : 'const(0w, ., dam)';
+		attribute<dam>           Traveldist_N         := = WithPT ? 'Add_N_to_VPT/Result/Traveldist_N'     : 'const(0w, ., dam)';
+
+		///// ==== Step-wise condensation of result set ==== ////
+ 		unit<uint64>          OD_key_set                       := combine_unit_uint64(AllOptions/uq_c_FromTime_Place, Places), Descr = "The groups of the first condensation: per departure from the origin (time and place) and destination place.";
+		attribute<OD_key_set>    OD_key               := combine_data(OD_key_set, uq_c_FromTime_Place_rel, To_Place_rel);
+		unit<uint64>             uq_OD_key            := unique(OD_key);
+		attribute<uq_OD_key>     uq_OD_key_rel        := rlookup(OD_key, uq_OD_key/values); // the group of each row for the Pareto selection below
+		
+		// pareto_optimal_eps keeps per group the rows that no other row dominates, with a relative epsilon per criterion (Classifications/../EpsilonExpr; 0 = exact).
+		// NeedsCar and NeedsBike are bool criteria without epsilon (ObjectVision/GeoDMS#1287).
+		attribute<bool>          pareto_condition     := ='pareto_optimal_eps(uq_OD_key_rel, ' + asList(ParetoAttr/ParetoArgs, ', ') + ')';
+	}
+	
+	unit<uint64> Result_AfterFirstCondensation := select(AllOptions/pareto_condition)
+	, Descr = "Set that still contains duplicate from places, departing at different times. So we need to condense it again."
+	{
+		attribute<ct>         Price            := collect_by_cond(., AllOptions/pareto_condition, AllOptions/Price);
+		attribute<ct>         Price_V          := collect_by_cond(., AllOptions/pareto_condition, AllOptions/Price_V);
+		attribute<ct>         Price_N          := collect_by_cond(., AllOptions/pareto_condition, AllOptions/Price_N);
+		attribute<ct>         Price_augm       := collect_by_cond(., AllOptions/pareto_condition, AllOptions/Price_augm);
+		attribute<s>          Traveltime       := collect_by_cond(., AllOptions/pareto_condition, AllOptions/Traveltime);
+		attribute<string>     ModeUsed         := collect_by_cond(., AllOptions/pareto_condition, AllOptions/ModeUsed);
+		attribute<bool>       NeedsCar         := collect_by_cond(., AllOptions/pareto_condition, AllOptions/NeedsCar);
+		attribute<bool>       NeedsBike        := collect_by_cond(., AllOptions/pareto_condition, AllOptions/NeedsBike);
+		attribute<s>          W_time           := collect_by_cond(., AllOptions/pareto_condition, AllOptions/W_time), Descr = "Waiting at home";
+		attribute<s>          V_time           := collect_by_cond(., AllOptions/pareto_condition, AllOptions/V_time);
+		attribute<s>          PT_time          := collect_by_cond(., AllOptions/pareto_condition, AllOptions/PT_time);
+		attribute<s>          TransferWalkTime := collect_by_cond(., AllOptions/pareto_condition, AllOptions/TransferWalkTime);
+		attribute<s>          PTWaitTime       := collect_by_cond(., AllOptions/pareto_condition, AllOptions/PTWaitTime);
+		attribute<s>          N_time           := collect_by_cond(., AllOptions/pareto_condition, AllOptions/N_time);
+		
+		attribute<dam>        TravelDist_V     := collect_by_cond(., AllOptions/pareto_condition, AllOptions/TravelDist_V);
+		attribute<dam>        TravelDist_Bus   := collect_by_cond(., AllOptions/pareto_condition, AllOptions/TravelDist_Bus);
+		attribute<dam>        Traveldist_Metro := collect_by_cond(., AllOptions/pareto_condition, AllOptions/Traveldist_Metro);
+		attribute<dam>        Traveldist_Tram  := collect_by_cond(., AllOptions/pareto_condition, AllOptions/Traveldist_Tram);
+		attribute<dam>        Traveldist_Rail  := collect_by_cond(., AllOptions/pareto_condition, AllOptions/Traveldist_Rail);
+		attribute<dam>        Traveldist_Ferry := collect_by_cond(., AllOptions/pareto_condition, AllOptions/Traveldist_Ferry);
+		attribute<dam>        Traveldist_N     := collect_by_cond(., AllOptions/pareto_condition, AllOptions/Traveldist_N);
+		
+		attribute<Places>     From_Place_rel   := collect_by_cond(., AllOptions/pareto_condition, AllOptions/From_Place_rel);
+		attribute<Places>     To_Place_rel     := collect_by_cond(., AllOptions/pareto_condition, AllOptions/To_Place_rel);
+		attribute<Modes>      V_mode_rel       := collect_by_cond(., AllOptions/pareto_condition, AllOptions/V_mode_rel);
+		attribute<Modes>      N_mode_rel       := collect_by_cond(., AllOptions/pareto_condition, AllOptions/N_mode_rel);
+		attribute<AllOptions> AllOptions_rel   := collect_by_cond(., AllOptions/pareto_condition, id(AllOptions)), Descr = "The row of AllOptions, which is that of Add_N_to_VPT/Result or of the direct trips (Direct) (only requested in the OD pair mode, OD_Output).";
+	
+		///// ==== Step-wise condensation of result set ==== ////
+ 		unit<uint64>          OD_key_set                       := combine_unit_uint64(Places, Places), Descr = "The groups of the second condensation: per origin place and destination place, over the departure times.";
+		attribute<OD_key_set> OD_key           := combine_data(OD_key_set, From_Place_rel, To_Place_rel);
+		unit<uint64>          uq_OD_key        := unique(OD_key);
+		attribute<uq_OD_key>  uq_OD_key_rel    := rlookup(OD_key, uq_OD_key/values); // the group of each row for the Pareto selection below
+		
+		// pareto_optimal_eps keeps per group the rows that no other row dominates, with a relative epsilon per criterion (Classifications/../EpsilonExpr; 0 = exact).
+		// NeedsCar and NeedsBike are bool criteria without epsilon (ObjectVision/GeoDMS#1287).
+		attribute<bool>       pareto_condition := ='pareto_optimal_eps(uq_OD_key_rel, ' + asList(ParetoAttr/ParetoArgs, ', ') + ')';
+		attribute<bool>       IsOwnPair        := WithOwnRows && /NetworkSetup/PublicTransport_Prep/impl/OwnDest_rel[Places/Origin_rel[From_Place_rel]] == Places/Dest_rel[To_Place_rel], Descr = "Is this a chain to the own neighbourhood of the origin, which OwnRows replaces by a trip of 0 minutes and 0 euro?";
+		attribute<bool>       keep             := pareto_condition && NOT(IsOwnPair), Descr = "Does the row stay in the final set: on the front of its OD pair, and not to the own neighbourhood of the origin?";
+	}
+
+	unit<uint64> Result_AfterSecondCondensation := select(Result_AfterFirstCondensation/keep)
+	, Descr = "Final set of this part of the block; BlockResult unites those of the parts."
+	{
+		attribute<ct>     Price              := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/Price);
+		attribute<ct>     Price_V            := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/Price_V);
+		attribute<ct>     Price_N            := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/Price_N);
+		attribute<ct>     Price_augm         := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/Price_augm);
+		attribute<s>      Traveltime         := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/Traveltime);
+		attribute<string> ModeUsed           := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/ModeUsed);
+		attribute<bool>   NeedsCar           := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/NeedsCar);
+		attribute<bool>   NeedsBike          := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/NeedsBike);
+		attribute<s>      W_time             := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/W_time), Descr = "Waiting at home";
+		attribute<s>      V_time             := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/V_time);
+		attribute<s>      PT_time            := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/PT_time);
+		attribute<s>      TransferWalkTime   := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/TransferWalkTime);
+		attribute<s>      PTWaitTime         := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/PTWaitTime);
+		attribute<s>      N_time             := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/N_time);
+		
+		attribute<dam>    TravelDist_V       := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/TravelDist_V);
+		attribute<dam>    TravelDist_Bus     := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/TravelDist_Bus);
+		attribute<dam>    Traveldist_Metro   := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/Traveldist_Metro);
+		attribute<dam>    Traveldist_Tram    := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/Traveldist_Tram);
+		attribute<dam>    Traveldist_Rail    := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/Traveldist_Rail);
+		attribute<dam>    Traveldist_Ferry   := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/Traveldist_Ferry);
+		attribute<dam>    Traveldist_N       := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/Traveldist_N);
+		
+		attribute<Places> From_Place_rel     := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/From_Place_rel);
+		attribute<Places> To_Place_rel       := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/To_Place_rel);
+
+		attribute<string> OrgName            := Places/label[From_Place_rel];
+		attribute<string> DestName           := Places/label[To_Place_rel];
+
+		attribute<Modes>  V_mode_rel         := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/V_mode_rel);
+		attribute<Modes>  N_mode_rel         := collect_by_cond(., Result_AfterFirstCondensation/keep, Result_AfterFirstCondensation/N_mode_rel);
+		attribute<Result_AfterFirstCondensation> First_rel := collect_by_cond(., Result_AfterFirstCondensation/keep, id(Result_AfterFirstCondensation)), Descr = "The row of Result_AfterFirstCondensation (only requested in the OD pair mode, OD_Output).";
+	}
+
+	// THE FINAL SET OF THE WHOLE BLOCK. Every part of the block (PublicTransport/PerPart) calculates its final set of this departure moment
+	// behind its own fence, so that the intermediate results of one part are freed before the next part starts; only the columns that BlockResult
+	// reads cross the fence. BlockResult unites the parts in their order, and the writers and counts of the first part (CreateExports) read it.
+	// With one part it is that part's final set, with the same rows in the same order; with more parts it has the same rows in another
+	// order, since the final set of a whole block is not ordered by origin. The trips to the own neighbourhood (OwnRows) come last.
+	unit<uint64> Result_Fence := PhaseContainer(Result_AfterSecondCondensation, 'Final set of ' + NetworkSetup/Impl/OrgBlockDomain/name[BlockDomain_id] + ', ' + /NetworkSetup/impl/OrgParts/name[Part_rel] + ', ' + inTime_string + ' calculated');
+	attribute<string> PartResults (/NetworkSetup/impl/OrgParts) := 'PerPart/' + /NetworkSetup/impl/OrgParts/name + '/PerDepartureMoment/' + inTime_string + '/Result_Fence', Descr = "The fenced final sets of this departure moment in the parts of the block.";
+
+	// The own neighbourhood: for every origin of the block that is also a destination, a public transport component gives one trip to it of
+	// 0 minutes and 0 euro in place of its chains to it (IsOwnPair), which that trip would dominate. Not in the OD pair
+	// mode, where OD_Output traces every row of the final set to its chain.
+	parameter<bool> WithOwnRows := WithPT && NOT(/ModelParameters/Impl/IsOD), Descr = "Does this departure moment give the own neighbourhood of every origin of the block a trip of 0 minutes and 0 euro (OwnRows)?";
+	unit<uint32> OwnRows := select_with_org_rel(WithOwnRows && /NetworkSetup/impl/OrgBlockSelections/OrgBlock_rel == BlockDomain_id && IsDefined(/NetworkSetup/PublicTransport_Prep/impl/OwnDest_rel))
+	, Descr = "The trips of the origins of the block to their own neighbourhood, of 0 minutes and 0 euro, with the columns of the final set; empty for a direct component, whose trips to the own neighbourhood already take 0 minutes."
+	{
+		attribute<ct>     Price            := const(0w, ., ct);
+		attribute<ct>     Price_V          := const(0w, ., ct);
+		attribute<ct>     Price_N          := const(0w, ., ct);
+		attribute<ct>     Price_augm       := const(0w, ., ct);
+		attribute<s>      Traveltime       := const(0w, ., s);
+		attribute<string> ModeUsed         := const('', .), Descr = "Empty: the trip uses no mode.";
+		attribute<bool>   NeedsCar         := const(FALSE, .);
+		attribute<bool>   NeedsBike        := const(FALSE, .);
+		attribute<s>      W_time           := const(0w, ., s);
+		attribute<s>      V_time           := const(0w, ., s);
+		attribute<s>      PT_time          := const(0w, ., s);
+		attribute<s>      TransferWalkTime := const(0w, ., s);
+		attribute<s>      PTWaitTime       := const(0w, ., s);
+		attribute<s>      N_time           := const(0w, ., s);
+		attribute<dam>    TravelDist_V     := const(0w, ., dam);
+		attribute<dam>    TravelDist_Bus   := const(0w, ., dam);
+		attribute<dam>    Traveldist_Metro := const(0w, ., dam);
+		attribute<dam>    Traveldist_Tram  := const(0w, ., dam);
+		attribute<dam>    Traveldist_Rail  := const(0w, ., dam);
+		attribute<dam>    Traveldist_Ferry := const(0w, ., dam);
+		attribute<dam>    Traveldist_N     := const(0w, ., dam);
+		attribute<Places> From_Place_rel   := rlookup(org_rel, Places/Origin_rel);
+		attribute<Places> To_Place_rel     := rlookup(/NetworkSetup/PublicTransport_Prep/impl/OwnDest_rel[org_rel], Places/Dest_rel);
+		attribute<Modes>  V_mode_rel       := const(value(null_b, Modes), .);
+		attribute<Modes>  N_mode_rel       := const(value(null_b, Modes), .);
+	}
+
+	unit<uint64> BlockResult := ='union_unit_uint64(' + asList(PartResults, ', ') + ', OwnRows)'
+	, Descr = "The final set of the whole origin block: the final sets of its parts, one after the other, and the trips to the own neighbourhood (OwnRows), with the columns the writers and counts derive."
+	{
+		attribute<ct>     Price              := ='union_data(., ' + asList(PartResults + '/Price', ', ') + ', OwnRows/Price)';
+		attribute<ct>     Price_V            := ='union_data(., ' + asList(PartResults + '/Price_V', ', ') + ', OwnRows/Price_V)';
+		attribute<ct>     Price_N            := ='union_data(., ' + asList(PartResults + '/Price_N', ', ') + ', OwnRows/Price_N)';
+		attribute<ct>     Price_augm         := ='union_data(., ' + asList(PartResults + '/Price_augm', ', ') + ', OwnRows/Price_augm)';
+		attribute<s>      Traveltime         := ='union_data(., ' + asList(PartResults + '/Traveltime', ', ') + ', OwnRows/Traveltime)';
+		attribute<string> ModeUsed           := ='union_data(., ' + asList(PartResults + '/ModeUsed', ', ') + ', OwnRows/ModeUsed)';
+		attribute<bool>   NeedsCar           := ='union_data(., ' + asList(PartResults + '/NeedsCar', ', ') + ', OwnRows/NeedsCar)';
+		attribute<bool>   NeedsBike          := ='union_data(., ' + asList(PartResults + '/NeedsBike', ', ') + ', OwnRows/NeedsBike)';
+		attribute<s>      W_time             := ='union_data(., ' + asList(PartResults + '/W_time', ', ') + ', OwnRows/W_time)';
+		attribute<s>      V_time             := ='union_data(., ' + asList(PartResults + '/V_time', ', ') + ', OwnRows/V_time)';
+		attribute<s>      PT_time            := ='union_data(., ' + asList(PartResults + '/PT_time', ', ') + ', OwnRows/PT_time)';
+		attribute<s>      TransferWalkTime   := ='union_data(., ' + asList(PartResults + '/TransferWalkTime', ', ') + ', OwnRows/TransferWalkTime)';
+		attribute<s>      PTWaitTime         := ='union_data(., ' + asList(PartResults + '/PTWaitTime', ', ') + ', OwnRows/PTWaitTime)';
+		attribute<s>      N_time             := ='union_data(., ' + asList(PartResults + '/N_time', ', ') + ', OwnRows/N_time)';
+		attribute<dam>    TravelDist_V       := ='union_data(., ' + asList(PartResults + '/TravelDist_V', ', ') + ', OwnRows/TravelDist_V)';
+		attribute<dam>    TravelDist_Bus     := ='union_data(., ' + asList(PartResults + '/TravelDist_Bus', ', ') + ', OwnRows/TravelDist_Bus)';
+		attribute<dam>    Traveldist_Metro   := ='union_data(., ' + asList(PartResults + '/Traveldist_Metro', ', ') + ', OwnRows/Traveldist_Metro)';
+		attribute<dam>    Traveldist_Tram    := ='union_data(., ' + asList(PartResults + '/Traveldist_Tram', ', ') + ', OwnRows/Traveldist_Tram)';
+		attribute<dam>    Traveldist_Rail    := ='union_data(., ' + asList(PartResults + '/Traveldist_Rail', ', ') + ', OwnRows/Traveldist_Rail)';
+		attribute<dam>    Traveldist_Ferry   := ='union_data(., ' + asList(PartResults + '/Traveldist_Ferry', ', ') + ', OwnRows/Traveldist_Ferry)';
+		attribute<dam>    Traveldist_N       := ='union_data(., ' + asList(PartResults + '/Traveldist_N', ', ') + ', OwnRows/Traveldist_N)';
+		attribute<Places> From_Place_rel     := ='union_data(., ' + asList(PartResults + '/From_Place_rel', ', ') + ', OwnRows/From_Place_rel)';
+		attribute<Places> To_Place_rel       := ='union_data(., ' + asList(PartResults + '/To_Place_rel', ', ') + ', OwnRows/To_Place_rel)';
+		attribute<Modes>  V_mode_rel         := ='union_data(., ' + asList(PartResults + '/V_mode_rel', ', ') + ', OwnRows/V_mode_rel)';
+		attribute<Modes>  N_mode_rel         := ='union_data(., ' + asList(PartResults + '/N_mode_rel', ', ') + ', OwnRows/N_mode_rel)';
+
+		attribute<ct>     Price_PT           := Price - Price_V - Price_N, Descr = "The public transport part of Price: the chain price without pre-transport and post-transport, and 0 for a direct trip.";
+		attribute<string> OrgName            := Places/label[From_Place_rel];
+		attribute<string> DestName           := Places/label[To_Place_rel];
+		attribute<string> OrgDestName        := OrgName + '_' + DestName;
+
+		// Distance, travel time and price also per mode. Public transport is the public transport chain (TravelDist_PT, PT_time, Price_PT),
+		// including walking and waiting at transfers; walking, cycling and car are the pre-transport and post-transport and the direct trip with
+		// that mode. Waiting at home (W_time) falls under none of the four. The public transport time splits into the time in the vehicle, walking
+		// at transfers, and waiting at transfers and per boarding of a flex ride or a train with a trip surcharge.
+		attribute<dam>    TravelDist_PT      := TravelDist_Bus + Traveldist_Metro + Traveldist_Tram + Traveldist_Rail + Traveldist_Ferry;
+		attribute<s>      InVehicle_time     := PT_time - TransferWalkTime - PTWaitTime, Descr = "The time in the vehicles of the chain: PT_time without the walking and waiting at transfers; 0 for a direct trip.";
+		attribute<bool>   V_IsWalking        := V_mode_rel == Modes/v/Walking;
+		attribute<bool>   V_IsCycling        := V_mode_rel == Modes/v/Cycling;
+		attribute<bool>   V_IsCar            := V_mode_rel == Modes/v/Car;
+		attribute<bool>   N_IsWalking        := N_mode_rel == Modes/v/Walking, Descr = "FALSE for a direct trip, because N_mode_rel is empty there.";
+		attribute<bool>   N_IsCycling        := N_mode_rel == Modes/v/Cycling;
+		attribute<dam>    TravelDist_Walking := (V_IsWalking ? TravelDist_V : 0[dam]) + (N_IsWalking ? Traveldist_N : 0[dam]);
+		attribute<dam>    TravelDist_Cycling := (V_IsCycling ? TravelDist_V : 0[dam]) + (N_IsCycling ? Traveldist_N : 0[dam]);
+		attribute<dam>    TravelDist_Car     := V_IsCar ? TravelDist_V : 0[dam], Descr = "The distance of the direct car trip (PublicTransport_Prep/Direct/Car), that is of the route in the front on travel time and distance, and 0 for every other option.";
+		attribute<s>      Walking_time       := (V_IsWalking ? V_time : 0[s]) + (N_IsWalking ? N_time : 0[s]);
+		attribute<s>      Cycling_time       := (V_IsCycling ? V_time : 0[s]) + (N_IsCycling ? N_time : 0[s]);
+		attribute<s>      Car_time           := V_IsCar ? V_time : 0[s];
+		attribute<ct>     Price_Walking      := (V_IsWalking ? Price_V : 0[ct]) + (N_IsWalking ? Price_N : 0[ct]);
+		attribute<ct>     Price_Cycling      := (V_IsCycling ? Price_V : 0[ct]) + (N_IsCycling ? Price_N : 0[ct]);
+		attribute<ct>     Price_Car          := V_IsCar ? Price_V : 0[ct];
+
+		attribute<bool>   HasFerryInTrip     := strcount(ModeUsed, 'F') > 0;
+	
+		attribute<bool>   IsOwnZone          := /NetworkSetup/PublicTransport_Prep/impl/OwnDest_rel[Places/Origin_rel[From_Place_rel]] == Places/Dest_rel[To_Place_rel], Descr = "Is the destination the own neighbourhood of the origin, to which the trip takes 0 minutes (OwnRows, and for a direct component its trip)?";
+		attribute<bool>   IsPTWithoutPrice   := WithPT && price == 0[ct] && NOT(HasFerryInTrip) && NOT(IsOwnZone); // should be FALSE everywhere; trips with a ferry are excluded because some ferries are free, as in Amsterdam, and the trip to the own neighbourhood is free
+	}
+	
+	container CreateExports : Descr = "The output of this block and departure moment: the final set as csv (LongFormat/File) or parquet (LongFormat/Parquet_<ExportClass>), the counts and, in the OD pair mode, OD_Output."
+	{
+		unit<uint64>      domain                      := BlockResult, IntegrityCheck = "NOT(BlockResult/IsPTWithoutPrice)";
+		attribute<string> OrgName            (domain) := domain/OrgName;
+		attribute<string> DestName           (domain) := domain/DestName;
+		attribute<string> OrgDestName        (domain) := OrgName + '_' + DestName;
+		// An unknown value becomes an empty field, because a null in the composed line would make the whole line null. Every item below is named
+		// after its column (without the departure moment), and Columns sets which columns go into the file and in which order.
+		attribute<string> Traveltime         (domain) := MakeDefined(string(convert(domain/Traveltime, min_f)), '');
+		attribute<string> Price              (domain) := MakeDefined(string(convert(domain/Price, euro)), '');
+		attribute<string> Price_Augm         (domain) := MakeDefined(string(convert(domain/Price_augm, euro)), '');
+		attribute<string> ModeUsed           (domain) := domain/ModeUsed;
+		// A column of its own per ownership criterion, 0 or 1, also when MinimiseCriteria does not name it.
+		attribute<string> NeedsCar           (domain) := string(uint8(domain/NeedsCar));
+		attribute<string> NeedsBike          (domain) := string(uint8(domain/NeedsBike));
+		attribute<string> TravelDist_V       (domain) := MakeDefined(string(convert(domain/TravelDist_V, m)), '');
+		attribute<string> TravelDist_Bus     (domain) := MakeDefined(string(convert(domain/TravelDist_Bus, m)), '');
+		attribute<string> TravelDist_Metro   (domain) := MakeDefined(string(convert(domain/Traveldist_Metro, m)), '');
+		attribute<string> TravelDist_Tram    (domain) := MakeDefined(string(convert(domain/Traveldist_Tram, m)), '');
+		attribute<string> TravelDist_Rail    (domain) := MakeDefined(string(convert(domain/Traveldist_Rail, m)), '');
+		attribute<string> TravelDist_Ferry   (domain) := MakeDefined(string(convert(domain/Traveldist_Ferry, m)), '');
+		attribute<string> TravelDist_N       (domain) := MakeDefined(string(convert(domain/Traveldist_N, m)), '');
+		attribute<string> WaitingTime        (domain) := MakeDefined(string(convert(domain/W_time, min_f)), '');
+		attribute<string> PretransTime       (domain) := MakeDefined(string(convert(domain/V_time, min_f)), '');
+		attribute<string> PTTime             (domain) := MakeDefined(string(convert(domain/PT_time, min_f)), '');
+		attribute<string> PosttransTime      (domain) := MakeDefined(string(convert(domain/N_time, min_f)), '');
+		// Price split like the travel time into pre-transport, public transport and post-transport, which together add up exactly to Price. A direct
+		// trip is in the pre-transport, as with V_time and TravelDist_V.
+		attribute<string> PretransPrice      (domain) := MakeDefined(string(convert(domain/Price_V, euro)), '');
+		attribute<string> PTPrice            (domain) := MakeDefined(string(convert(domain/Price_PT, euro)), '');
+		attribute<string> PosttransPrice     (domain) := MakeDefined(string(convert(domain/Price_N, euro)), '');
+		// The public transport distance in one column, and distance, travel time and price per mode (see Result_AfterSecondCondensation). Public
+		// transport per mode is the public transport part above: TravelDist_PT, PTTime and PTPrice. TravelDist_Car is the last column, so
+		// that the columns before it keep their position.
+		attribute<string> TravelDist_PT      (domain) := MakeDefined(string(convert(domain/TravelDist_PT, m)), '');
+		attribute<string> TravelDist_Walking (domain) := MakeDefined(string(convert(domain/TravelDist_Walking, m)), '');
+		attribute<string> TravelDist_Cycling (domain) := MakeDefined(string(convert(domain/TravelDist_Cycling, m)), '');
+		attribute<string> TravelDist_Car     (domain) := MakeDefined(string(convert(domain/TravelDist_Car, m)), '');
+		attribute<string> WalkingTime        (domain) := MakeDefined(string(convert(domain/Walking_time, min_f)), '');
+		attribute<string> CyclingTime        (domain) := MakeDefined(string(convert(domain/Cycling_time, min_f)), '');
+		attribute<string> CarTime            (domain) := MakeDefined(string(convert(domain/Car_time, min_f)), '');
+		attribute<string> WalkingPrice       (domain) := MakeDefined(string(convert(domain/Price_Walking, euro)), '');
+		attribute<string> CyclingPrice       (domain) := MakeDefined(string(convert(domain/Price_Cycling, euro)), '');
+		attribute<string> CarPrice           (domain) := MakeDefined(string(convert(domain/Price_Car, euro)), '');
+		// The public transport time split into the time in the vehicle, walking at transfers and waiting, which add up to PTTime.
+		attribute<string> InVehicleTime      (domain) := MakeDefined(string(convert(domain/InVehicle_time, min_f)), '');
+		attribute<string> TransferWalkTime   (domain) := MakeDefined(string(convert(domain/TransferWalkTime, min_f)), '');
+		attribute<string> PTWaitTime         (domain) := MakeDefined(string(convert(domain/PTWaitTime, min_f)), '');
+
+		unit<uint8> Columns : nrofrows = 33
+		, Descr = "The columns of the csv output after OrgName and DestName, in this order, each named after the item above with the departure moment appended; kind 'dist' is written only with Export_TravelledDistance and 'price' only with Export_PriceInformation, and new columns go at the end so that a reader that reads by position keeps the existing ones."
+		{
+			attribute<string> name       : [
+			                               'Traveltime', 'Price', 'Price_Augm', 'ModeUsed', 'NeedsCar', 'NeedsBike',
+			                               'TravelDist_V', 'TravelDist_Bus', 'TravelDist_Metro', 'TravelDist_Tram', 'TravelDist_Rail', 'TravelDist_Ferry', 'TravelDist_N',
+			                               'WaitingTime', 'PretransTime', 'PTTime', 'PosttransTime', 'PretransPrice', 'PTPrice', 'PosttransPrice',
+			                               'TravelDist_PT', 'TravelDist_Walking', 'TravelDist_Cycling', 'WalkingTime', 'CyclingTime', 'CarTime', 'WalkingPrice', 'CyclingPrice', 'CarPrice',
+			                               'TravelDist_Car',
+			                               'InVehicleTime', 'TransferWalkTime', 'PTWaitTime'];
+			attribute<string> kind       : [
+			                               '', 'price', 'price', '', '', '',
+			                               'dist', 'dist', 'dist', 'dist', 'dist', 'dist', 'dist',
+			                               '', '', '', '', 'price', 'price', 'price',
+			                               'dist', 'dist', 'dist', '', '', '', 'price', 'price', 'price',
+			                               'dist',
+			                               '', '', ''];
+			attribute<bool>   IsExported := (kind != 'dist' || ModelParameters/Export_TravelledDistance) && (kind != 'price' || ModelParameters/Export_PriceInformation);
+		}
+		unit<uint8>       ExportColumns               := select_with_attr_by_cond(Columns, Columns/IsExported);
+
+		container LongFormat
+		{
+			attribute<string> BodyLines        (domain) := ='domain/OrgName + '';'' + domain/DestName + '';'' + ' + asList(ExportColumns/name, ' + '';'' + ');
+			parameter<string> File                      := 'OrgName;DestName;' + asList(ExportColumns/name + '_' + inTime_str_short, ';') + '\n' + asList(BodyLines, '\n')
+			,	StorageName = "=fileNamePrefix+'tt'+fileNameSuffix +'.csv'", StorageType = "str"
+			,	ExplicitSuppliers = "/NetworkSetup/GenerateOutput/Output_Sig/ForWriting"; // writes the signature of the output folder, or fails on a different signature or a path that is too long
+
+			// The output can also be written as parquet (ModelParameters/OutputFormat 'parquet'), with zstd compression, typed (times in whole seconds
+			// as uint16, prices in euro as float32, distances in m as uint32), an unknown value as null, and without the departure moment in the column
+			// names (it is in the file name). GDAL writes a uint16 as int16, which holds times up to 32767 s, far above the longest trip. The csv keeps
+			// the times in minutes. Export_TravelledDistance and Export_PriceInformation apply only to the csv.
+			// GDAL_LayerCreationOptions stands next to the containers with the storage: inside them the writer takes it for a column of a layer without
+			// domain; it also looks for it in the containers above.
+			parameter<string> GDAL_LayerCreationOptions := 'COMPRESSION=ZSTD';
+			// Per kind of component only the columns that vary within the component and cannot be derived from its other columns;
+			// ModelParameters/Impl/ExportClass picks the writer, and only that one is requested (Generate). The distance of a walking or cycling trip
+			// or leg is written, because its time also holds the junction penalties, the start and parking times and the wait at a ferry; the prices
+			// of pre-transport and post-transport are written, so that the parts add up to Price exactly in cents. The other columns are constant
+			// within the component (ModeUsed of a direct trip, NeedsCar, NeedsBike, WaitingTime 0) or follow from these: TravelDist_PT as the sum of
+			// the public transport distances, PTTime = Traveltime - PretransTime - PosttransTime (and WaitingTime when it counts), InVehicleTime =
+			// PTTime - TransferWalkTime - PTWaitTime, PTPrice = Price - PretransPrice - PosttransPrice, the car price from the distance, and the
+			// columns per mode from those of pre-transport and post-transport with the mode of the component; NetworkSetup/ComponentMerge derives them.
+			container Parquet_Direct
+			:	StorageName = "=fileNamePrefix+'tt'+fileNameSuffix+'.parquet'", StorageType = "gdalwrite.vect"
+			,	Descr = "The parquet writer for WW and CC, with the travel time and the distance of the one route per OD pair; the price follows from the travel time."
+			{
+				unit<uint64> tt := domain, ExplicitSuppliers = "/NetworkSetup/GenerateOutput/Output_Sig/ForWriting"
+				{
+					attribute<string> OrgName      := domain/OrgName;
+					attribute<string> DestName     := domain/DestName;
+					attribute<s>      Traveltime   := domain/Traveltime;
+					attribute<uint32> TravelDist_V := uint32(convert(domain/TravelDist_V, m));
+				}
+			}
+			container Parquet_Car
+			:	StorageName = "=fileNamePrefix+'tt'+fileNameSuffix+'.parquet'", StorageType = "gdalwrite.vect"
+			,	Descr = "The parquet writer for Car, with the travel time and distance of every route in the front; the price is Car_FixedCosts_PerTrip plus the distance times Car_CostPerKm."
+			{
+				unit<uint64> tt := domain, ExplicitSuppliers = "/NetworkSetup/GenerateOutput/Output_Sig/ForWriting"
+				{
+					attribute<string> OrgName        := domain/OrgName;
+					attribute<string> DestName       := domain/DestName;
+					attribute<s>      Traveltime     := domain/Traveltime;
+					attribute<uint32> TravelDist_Car := uint32(convert(domain/TravelDist_Car, m));
+				}
+			}
+			container Parquet_PT
+			:	StorageName = "=fileNamePrefix+'tt'+fileNameSuffix+'.parquet'", StorageType = "gdalwrite.vect"
+			,	Descr = "The parquet writer for a public transport component, with travel time, Price, Price_Augm, the modes used, waiting at home, the pre-transport and post-transport times, the distance per public transport mode, the distance and price of pre-transport and post-transport, and the walking and waiting at transfers."
+			{
+				unit<uint64> tt := domain, ExplicitSuppliers = "/NetworkSetup/GenerateOutput/Output_Sig/ForWriting"
+				{
+					attribute<string> OrgName          := domain/OrgName;
+					attribute<string> DestName         := domain/DestName;
+					attribute<s>      Traveltime       := domain/Traveltime;
+					attribute<Euro>   Price            := convert(domain/Price, Euro);
+					attribute<Euro>   Price_Augm       := convert(domain/Price_augm, Euro);
+					attribute<string> ModeUsed         := domain/ModeUsed;
+					attribute<s>      WaitingTime      := domain/W_time;
+					attribute<s>      PretransTime     := domain/V_time;
+					attribute<s>      PosttransTime    := domain/N_time;
+					attribute<uint32> TravelDist_Bus   := uint32(convert(domain/TravelDist_Bus, m));
+					attribute<uint32> TravelDist_Metro := uint32(convert(domain/Traveldist_Metro, m));
+					attribute<uint32> TravelDist_Tram  := uint32(convert(domain/Traveldist_Tram, m));
+					attribute<uint32> TravelDist_Rail  := uint32(convert(domain/Traveldist_Rail, m));
+					attribute<uint32> TravelDist_Ferry := uint32(convert(domain/Traveldist_Ferry, m));
+					attribute<uint32> TravelDist_V     := uint32(convert(domain/TravelDist_V, m));
+					attribute<uint32> TravelDist_N     := uint32(convert(domain/Traveldist_N, m));
+					attribute<Euro>   PretransPrice    := convert(domain/Price_V, Euro);
+					attribute<Euro>   PosttransPrice   := convert(domain/Price_N, Euro);
+					attribute<s>      TransferWalkTime := domain/TransferWalkTime;
+					attribute<s>      PTWaitTime       := domain/PTWaitTime;
+				}
+			}
+		
+		
+			container Results_Traveltime
+			{
+				parameter<string> Generate := 'Ready', ExplicitSuppliers = "=(ModelParameters/OutputFormat == 'parquet' ? 'Parquet_' + ModelParameters/Impl/ExportClass + '/tt' : 'File') + (ModelParameters/Impl/IsOD ? ';OD_Output/Write' : '')"
+				,	Descr = "Writes the output of this block and departure moment (the csv File, or with OutputFormat 'parquet' the writer Parquet_<ExportClass>; in the OD pair mode also OD_Output/Write) and returns only 'Ready', so that the file contents do not pile up in the request over all blocks.";
+
+				// Counts for <OutputDir>/od_tellingen.csv and unieke_od_tellingen.csv. They are inside the fence, from the final result that is calculated
+				// for File anyway. The count per block (PublicTransport/Generate_Output/Traveltime_ForEachDepTime/Counts) uses only these small results,
+				// so that the final result can be freed after the phase.
+				container Counts
+				{
+					// The rows of a public transport component are chains, except the trip to the own neighbourhood (OwnRows), which counts only in all;
+					// those of a direct component are all direct trips of its mode.
+					unit<uint64>       R                       := BlockResult;
+					attribute<bool>    IsChain             (R) := WithPT && !R/IsOwnZone;
+					attribute<bool>    IsWW                (R) := !WithPT && R/V_mode_rel == Modes/v/Walking;
+					attribute<bool>    IsCC                (R) := !WithPT && R/V_mode_rel == Modes/v/Cycling;
+					attribute<bool>    IsAA                (R) := !WithPT && R/V_mode_rel == Modes/v/Car;
+					attribute<bool>    IsWithoutCar        (R) := NOT(R/NeedsCar);
+					attribute<bool>    IsWithoutCarAndBike (R) := NOT(R/NeedsCar) && NOT(R/NeedsBike);
+
+					// Rows per kind, in the order of Classifications/OD_Counts_Kind: all, and the four kinds.
+					attribute<uint64>  RowCounts (Classifications/OD_Counts_Kind) := union_data(Classifications/OD_Counts_Kind
+					                                                                 , #R
+					                                                                 , sum_uint64(IsChain)
+					                                                                 , sum_uint64(IsWW)
+					                                                                 , sum_uint64(IsCC)
+					                                                                 , sum_uint64(IsAA));
+
+					// Unique OD pairs, with per group (Classifications/OD_Counts_Group) whether the pair has an option of that group.
+					attribute<OD_code> OD_key              (R) := combine_data(OD_code, R/From_Place_rel, R/To_Place_rel);
+					unit<uint64> Pairs := unique(OD_key)
+					{
+						attribute<bool>  PT_chain             := any(../IsChain, ../Pairs_rel);
+						attribute<bool>  WW                   := any(../IsWW, ../Pairs_rel);
+						attribute<bool>  CC                   := any(../IsCC, ../Pairs_rel);
+						attribute<bool>  AA                   := any(../IsAA, ../Pairs_rel);
+						attribute<bool>  without_car          := any(../IsWithoutCar, ../Pairs_rel);
+						attribute<bool>  without_car_and_bike := any(../IsWithoutCarAndBike, ../Pairs_rel);
+
+					}
+					attribute<Pairs>   Pairs_rel           (R) := rlookup(OD_key, Pairs/values);
+					// A count per group, in the order of Classifications/OD_Counts_Group.
+					attribute<uint64>  PairCounts (Classifications/OD_Counts_Group) := union_data(Classifications/OD_Counts_Group
+					                                                                   , #Pairs
+					                                                                   , sum_uint64(Pairs/PT_chain)
+					                                                                   , sum_uint64(Pairs/WW)
+					                                                                   , sum_uint64(Pairs/CC)
+					                                                                   , sum_uint64(Pairs/AA)
+					                                                                   , sum_uint64(Pairs/without_car)
+					                                                                   , sum_uint64(Pairs/without_car_and_bike));
+				}
+			}
+			
+			container         Results_Traveltime_Fence  := PhaseContainer(Results_Traveltime, 'Results in '+NetworkSetup/Impl/OrgBlockDomain/name[BlockDomain_id]+' are finished calculating'); //
+		}
+		
+		// The options of the OD pair with their parts and links (only in the OD pair mode), in the same request as the output.
+		#include<OD_Output.dms>
+
+		parameter<string> inTime_str_short            := rjoin(inTime_string, ModelParameters/Impl/MeasureMoments/Name , ModelParameters/Impl/MeasureMoments/FileTag);
+		
+		parameter<string> fileNamePrefix              := ModelParameters/Impl/fileNamePrefix;
+		// Only departure moment and block: tt_<moment>_<n>of<N>.csv or .parquet in <OutputDir>/PerBlock; the date is already in the name of the
+		// output folder, which keeps the path short (MAX_PATH). The set of origins, _DEST, modes, transfers, criteria, MaxPT and the tags are in
+		// the signature of the output folder (NetworkSetup/GenerateOutput/Output_Signature).
+		parameter<string> fileNameSuffix              :=
+			'_' + inTime_str_short +
+			'_' + NetworkSetup/Impl/OrgBlockDomain/FileName[BlockDomain_id];
+	}
+}

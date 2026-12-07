@@ -1,0 +1,87 @@
+// RegressionTest.dms: the items that the regression test of GeoDMS-Test requests next to the model (batch/full.py, test t406): the
+// pointer to the output folder that an output step writes, and the measurement of the OD pairs of every output. The steps of the
+// test are the items of MakeUnlinkedData and of NetworkSetup/GenerateOutput, each in a GeoDmsRun of its own.
+
+container t406_NetworkModel
+:	Descr = "The items of the test: Write_OutputDir, which an output step writes next to its output, and result_json, the measurement of the test: per component and merge the rows and the unique OD pairs of its counts files, and the size of the run."
+{
+	parameter<string> TempDir                 := '%LocalDataDir%/Regression/log';
+	parameter<string> results_folder_filename := TempDir + '/results_folder.txt';
+	parameter<string> results_folder          : StorageName = "= results_folder_filename", StorageType = "str", Descr = "The results folder of the running test, which batch/full.py writes in results_folder.txt.";
+
+	unit<uint8>  Kinds   := /Classifications/OD_Counts_Kind;
+	unit<uint8>  Groups  := /Classifications/OD_Counts_Group;
+
+	parameter<string> Step_Name := /ModelParameters/Impl/IsMerged ? 'Merge_' + /ModelParameters/Impl/Given/Variant : /ModelParameters/Impl/ComponentName
+	,	Descr = "The name of the output of this GeoDmsRun step: the component, or Merge_ and the merge variant; the rows of Outputs have these names.";
+	parameter<string> Write_OutputDir := expand(., /ModelParameters/Impl/OutputDir)
+	,	StorageName = "='%LocalDataProjDir%/batch_log/output_dir_' + Step_Name + '.txt'", StorageType = "str"
+	,	Descr = "The folder with the output of this step, written to batch_log/output_dir_<Step_Name>.txt; the output step requests it first, and the measurement reads the counts files from the folder in it.";
+
+	// The components and the merge variants (ModelParameters/MergeVariants) that the test calculates.
+	unit<uint8> Outputs : nrofrows = 13
+	,	Descr = "The outputs of the test: six components and the seven merge variants of ModelParameters/MergeVariants."
+	{
+		attribute<string> name : [
+			'WW', 'CC', 'Car', 'W_PT_W', 'Crm_PT_W', 'Crm_PT_ovfC',
+			'Merge_WW__W_PT_W', 'Merge_WW__CC__W_PT_W__Crm_PT_W', 'Merge_Auto', 'Merge_WW__W_PT_W__Car',
+			'Merge_WW__CC__W_PT_W__Crm_PT_W__Car', 'Merge_WW__CC__W_PT_W__Crm_PT_ovfC', 'Merge_WW__CC__W_PT_W__Crm_PT_ovfC__Car'
+		];
+	}
+
+	Template Counts_T
+	:	Descr = "The counts of the output of one step: its folder from the pointer file, the rows per kind of od_tellingen.csv and the unique pairs per group of unieke_od_tellingen.csv, and the lines of the measurement."
+	{
+		parameter<string> Name;
+		///
+		parameter<string> Dir        : StorageName = "='%LocalDataProjDir%/batch_log/output_dir_' + Name + '.txt'", StorageType = "str", StorageReadOnly = "true", Descr = "The output folder of the step, from its pointer file.";
+		parameter<string> Rows_Text  : StorageName = "=Dir + '/od_tellingen.csv'", StorageType = "str", StorageReadOnly = "true", Descr = "The counts of the rows per kind and departure moment, as written by the output step.";
+		parameter<string> Pairs_Text : StorageName = "=Dir + '/unieke_od_tellingen.csv'", StorageType = "str", StorageReadOnly = "true", Descr = "The counts of the unique OD pairs per group, per departure moment and over all moments.";
+
+		// A line holds the kind or group, a count per departure moment (one count for a step that does not depend on the moment) and the total over
+		// the moments, which is the last field.
+		parameter<string> Rows_Header          := readLines(Rows_Text, void, 0u64);
+		attribute<string> Rows_Line   (Kinds)  := readLines(Rows_Text, Kinds, Rows_Header/ReadPos);
+		attribute<string> Rows_Key    (Kinds)  := substr(Rows_Line, 0, strpos(Rows_Line, ';'));
+		attribute<uint64> Rows_Total  (Kinds)  := uint64(substr(Rows_Line, strrpos(Rows_Line, ';') + 1)), Descr = "The rows per kind over all departure moments.";
+
+		parameter<string> Pairs_Header         := readLines(Pairs_Text, void, 0u64);
+		attribute<string> Pairs_Line  (Groups) := readLines(Pairs_Text, Groups, Pairs_Header/ReadPos);
+		attribute<string> Pairs_Key   (Groups) := substr(Pairs_Line, 0, strpos(Pairs_Line, ';'));
+		attribute<uint64> Pairs_Total (Groups) := uint64(substr(Pairs_Line, strrpos(Pairs_Line, ';') + 1)), Descr = "The unique OD pairs per group over all departure moments.";
+
+		parameter<uint64> Rows     := rjoin('alle', Rows_Key, Rows_Total), Descr = "The rows of the output, over all kinds of option and departure moments.";
+		parameter<uint64> Pairs    := rjoin('alle', Pairs_Key, Pairs_Total), Descr = "The unique OD pairs with at least one option, over all departure moments.";
+		parameter<uint64> Pairs_PT := rjoin('OV-keten', Pairs_Key, Pairs_Total), Descr = "The unique OD pairs with a public transport chain, over all departure moments.";
+		parameter<string> Json     :=
+			  '{"name":"' + Name + ' rows","unit":"rows","value":' + string(Rows) + '}'
+			+ ',{"name":"' + Name + ' unique pairs","unit":"pairs","value":' + string(Pairs) + '}'
+			+ ',{"name":"' + Name + ' unique pairs with a public transport chain","unit":"pairs","value":' + string(Pairs_PT) + '}'
+		,	Descr = "The metrics of this output for the measurement.";
+	}
+
+	container         Per_Output := for_each_ne(Outputs/name, 'Counts_T(' + quote(Outputs/name) + ')');
+	attribute<string> Json  (Outputs) := ='union_data(Outputs, ' + AsItemList('Per_Output/' + Outputs/name + '/Json') + ')';
+	attribute<uint64> Pairs (Outputs) := ='union_data(Outputs, ' + AsItemList('Per_Output/' + Outputs/name + '/Pairs') + ')';
+	parameter<uint32> NrEmpty         := sum_uint32(Pairs == 0u64), Descr = "The number of outputs without any OD pair; 0 when every component and merge has counts.";
+
+	parameter<string> Size_Json :=
+		  '{"name":"Origins","unit":"areas","value":' + string(/ModelParameters/Impl/NrOrgs_All) + '}'
+		+ ',{"name":"Destinations","unit":"areas","value":' + string(/ModelParameters/Impl/NrDests_All) + '}'
+		+ ',{"name":"Origin blocks","unit":"blocks","value":' + string(/ModelParameters/Advanced/NumberOfOrgBlocks_All) + '}'
+		+ ',{"name":"Stops in the timetable","unit":"stops","value":' + string(#/NetworkSetup/PublicTransport_Prep/impl/Stops) + '}'
+		+ ',{"name":"Stops that the origins reach","unit":"stops","value":' + string(/NetworkSetup/PublicTransport_Prep/OD_Stops/NrVStops) + '}'
+		+ ',{"name":"Stop blocks","unit":"blocks","value":' + string(/NetworkSetup/PublicTransport_Prep/impl/NrStopBlocks) + '}'
+		+ ',{"name":"Outputs without OD pairs","unit":"outputs","value":' + string(NrEmpty) + '}'
+	,	Descr = "The size of the run: the origins and destinations, the stops of the timetable and those that the origins reach, the stop blocks of the chain step, and the outputs without OD pairs.";
+
+	parameter<string> result_json :=
+		  '{"schema":2,"test":"t406","kind":"reference_comparison"'
+		+ ',"title":"Network model: six components and seven merges for the areas of one province"'
+		+ ',"compared":"rows and unique OD pairs per component and merge, and the size of the run, for the Wijk areas of ' + expand(., '%Test_Province%') + ' with ' + expand(., '%Test_NrMoments%') + ' departure moments"'
+		+ ',"reference":{"source":"reference-file","compare":"scalar","path":"references.json:t406"}'
+		+ ',"metrics":[' + Size_Json + ',' + AsList(Json, ',') + ']}'
+	,	StorageType = "str"
+	,	StorageName = "= results_folder + '/t406_8_NetworkModel_Results.result.json'"
+	,	Descr = "The measurement of the test, on a row of its own, so that a step that fails shows red; it reads the counts files that the output steps and the counts steps of the merges wrote.";
+}

@@ -1,0 +1,1061 @@
+container PublicTransport_Prep
+{
+	container impl
+	{
+		// for an OD pair (ModelParameters/Impl/IsOD) the origins and the destinations are each the one element of Orgset and Destset
+		// named OD_Origin and OD_Destination (OD_Org, OD_Dest). Everything after that (the places, the origin blocks, the legs, the direct
+		// trips and the car) then has one origin and one destination.
+		parameter<string> Org_domain            := rjoin(lowercase(ModelParameters/Orgset),  lowercase(Advanced/org_domain_list/label),  Advanced/org_domain_list/path);
+		parameter<string> Dest_domain           := rjoin(lowercase(ModelParameters/DestSet), lowercase(Advanced/dest_domain_list/label), Advanced/dest_domain_list/path);
+		parameter<string> Org_unit              := ModelParameters/Impl/IsOD ? '/NetworkSetup/PublicTransport_Prep/impl/OD_Org' : Org_domain, Descr = "The path of the origins: Orgset (Org_domain), or for an OD pair its one origin (OD_Org).";
+		parameter<string> Dest_unit             := ModelParameters/Impl/IsOD ? '/NetworkSetup/PublicTransport_Prep/impl/OD_Dest' : Dest_domain, Descr = "The path of the destinations: Destset (Dest_domain), or for an OD pair its one destination (OD_Dest).";
+		// With select_with_org_rel and only the attributes the model reads: select_with_attr_by_cond would take along all attributes of the
+		// set, also those that need sources the run does not read.
+		unit<uint32> OD_Org := ='select_with_org_rel(' + Org_domain + '/name == ModelParameters/OD_Origin)'
+		, Descr = "The origin of the OD pair: the element of Orgset named OD_Origin."
+		{
+			attribute<rdc>     geometry       := =impl/Org_domain + '/geometry[org_rel]';
+			attribute<string>  name           := =impl/Org_domain + '/name[org_rel]';
+		}
+		unit<uint32> OD_Dest := ='select_with_org_rel(' + Dest_domain + '/name == ModelParameters/OD_Destination)'
+		, Descr = "The destination of the OD pair: the element of Destset named OD_Destination."
+		{
+			attribute<rdc>    geometry := =impl/Dest_domain + '/geometry[org_rel]';
+			attribute<string> name     := =impl/Dest_domain + '/name[org_rel]';
+			attribute<string> label    := =impl/Dest_domain + '/label[org_rel]';
+		}
+
+		unit<uint32> org := =Org_unit
+		{
+			attribute<rdc>     geometry       := =impl/Org_unit+'/geometry';
+			attribute<string>  name           := =impl/Org_unit+'/name', IntegrityCheck = "!ModelParameters/Impl/IsOD || #impl/org == 1", Descr = "The name of the origin; for an OD pair the IntegrityCheck requires exactly one origin, named OD_Origin.";
+		}
+		
+		unit<uint32> dest := impl/dest_src
+		{
+			attribute<rdc> geometry := impl/dest_src/geometry;
+		}
+		
+		unit<uint32> dest_src := =Dest_unit
+		{
+			attribute<rdc>    geometry := =Dest_unit+'/geometry';
+			attribute<string> name     := =Dest_unit+'/name', IntegrityCheck = "!ModelParameters/Impl/IsOD || #impl/dest_src == 1", Descr = "The name of the destination; for an OD pair the IntegrityCheck requires exactly one destination, named OD_Destination.";
+			attribute<string> label    := =Dest_unit+'/label';
+		}
+		attribute<dest> OwnDest_rel (org) := rlookup(org/name, dest_src/name)
+		, Descr = "The destination with the same name as the origin, its own neighbourhood, to which every component gives a trip of 0 minutes, so that an accessibility measure counts the jobs there at minute 0; undefined when the origin is not a destination.";
+
+		parameter<string> PT_path_str           := 'SourceData/Infrastructure/GTFS/PublicTransportNet';
+		unit<uint32>      PT_net                := =PT_path_str+''; //indirection, so that it can be used later in a select_with_attr_by_cond that fetches all attributes.
+		
+		unit<uint32> Places := union_unit(PT_net/SL_Places, org, dest)
+		, Descr = "All stops, orgs and dests"
+		{
+			attribute<rdc>              geometry      := union_data(., PT_net/SL_Places/geometry, org/geometry, dest/geometry);
+			attribute<string>           label         := union_data(., PT_net/SL_Places/label, org/name, dest/name);
+			attribute<org>              Origin_rel    := union_data(., const(null_u, PT_net/SL_Places), id(org), const(null_u, dest));
+			attribute<dest>             Dest_rel      := union_data(., const(null_u, PT_net/SL_Places), const(null_u, org), id(dest));
+			attribute<PT_net/SL_Places> SL_Places_rel := union_data(., id(PT_net/SL_Places), const(null_u, org), const(null_u, dest));
+			attribute<Stops>            Stop_rel      := PT_net/SL_Places/Stop_rel[SL_Places_rel];
+			attribute<Infrastructure/OVprijzen/NS/NS_stations> NS_Stations_rel := Stops/NS_Stations_rel[Stop_rel];
+			attribute<RMT_Stops>        RMT_Stop_rel  := invert(RMT_Stops/Place_rel);
+			attribute<RM_Stops>         RM_Stop_rel   := invert(RM_Stops/Place_rel);
+			attribute<Ric_Stops>        Ric_Stop_rel  := invert(Ric_Stops/Place_rel);
+			
+			attribute<Stops>            Stops_rel     := Stop_rel;
+			attribute<R_Stops>          R_Stops_rel   := invert(R_Stops/Place_rel);
+			attribute<RMT_Stops>        RMT_Stops_rel := RMT_Stop_rel;
+			attribute<RM_Stops>         RM_Stops_rel  := RM_Stop_rel;
+			attribute<OVF_Stops>        OVF_Stops_rel := invert(OVF_Stops/Place_rel);
+			
+			attribute<RegioIndelingen/CoropP> CoropP_rel := point_in_polygon(geometry, RegioIndelingen/CoropP/geometry);
+		}
+		
+		unit<uint64>      c_Time_Stop_Routes    := combine_unit_uint64(c_Time_Stops,Routes);
+		unit<uint64>      c_Time_Stops          := /SourceData/Infrastructure/GTFS/c_Time_Stops;
+		unit<uint64>      c_Time_Places         := combine_unit_uint64(Time, Places);
+	
+		unit<uint32> Stops := =PT_path_str+'/Stops', Descr = "The stops of the public transport network, with their place, COROP region, NS station and IFF transfer time."
+		{
+			attribute<string> name                 := =PT_path_str+'/Stops/name';
+			attribute<rdc>    geometry             := =PT_path_str+'/Stops/geometry';
+			attribute<RegioIndelingen/CoropP> CoropP_rel := point_in_polygon(geometry, RegioIndelingen/CoropP/geometry);
+			attribute<Places> Place_rel            := invert(Places/stop_rel);
+			// the NS station of a stop (also of a bus stop at a station) and, for a train stop, the IFF transfer time of that station; null
+			// for other stops and with IFF_TransferTime off. CreateTransfers_T imposes it as a lower bound.
+			attribute</SourceData/Infrastructure/OVprijzen/NS/NS_Stations> NS_Stations_rel := =PT_path_str+'/Stops/NS_Stations_rel';
+			attribute<Time>   IFF_TransferTime_rel := =ModelParameters/Advanced/IFF_TransferTime
+			                                          ? PT_path_str + '/Stops/Mode_rel == GTFS_Modes/Selection/V/Rail ? rjoin(/SourceData/Infrastructure/OVprijzen/NS/NS_Stations/code[NS_Stations_rel], /SourceData/Infrastructure/Infrastructure/IFF_Stations/code_l, /SourceData/Infrastructure/Infrastructure/IFF_Stations/TransferTime_rel) : value(null_u, Time)'
+			                                          : 'const(value(null_u, Time), .)';
+		}
+		unit<uint32>      RMT_Stops             := select_with_attr_by_cond(Stops, Stops/Mode_rel == GTFS_Modes/Selection/V/Rail || Stops/Mode_rel == GTFS_Modes/Selection/V/Metro || Stops/Mode_rel == GTFS_Modes/Selection/V/Tram);
+		unit<uint32>      RM_Stops              := select_with_attr_by_cond(Stops, Stops/Mode_rel == GTFS_Modes/Selection/V/Rail || Stops/Mode_rel == GTFS_Modes/Selection/V/Metro);
+		unit<uint32>      R_Stops               := select_with_attr_by_cond(Stops, Stops/Mode_rel == GTFS_Modes/Selection/V/Rail), Descr = "The train stations, of the pre-transport Cr and the post-transport rC: stops of GTFS route type rail, of every operator, without light rail, metro and tram, which the feed gives as metro or tram.";
+		unit<uint32>      Ric_Stops             := select_with_attr_by_cond(Stops, Stops/IsNSICStation), Descr = "The intercity stations, where a cycling pre-transport leg gets the extra parking time ModelParameters/Cycling_ParkingTime_IC_Station.";
+		unit<uint32>      OVF_Stops             := select_with_attr_by_cond(Stops, Stops/IsOVFietsStation);
+		
+		parameter<Time>   FirstDepartureMoment  := ModelParameters/Impl/PT_FirstDepartureMoment;
+		parameter<Time>   LastDepartureMoment   := last(ModelParameters/Impl/MeasureMoments/Moment);
+		parameter<Time>   LastArrivalMoment     := ModelParameters/Impl/PT_LastArrivalMoment;
+		parameter<Time>   LastBoardingMoment    := ModelParameters/Impl/PT_LastBoardingMoment;
+		unit<uint32>      Routes                := =PT_path_str+'/Routes';
+		unit<uint32>      NS_Stations           := SourceData/Infrastructure/OVprijzen/NS/NS_Stations;
+		unit<uint8>       Modes                 := GTFS_Modes/Selection;
+		unit<uint8>       FareTable             := SourceData/Infrastructure/OVprijzen/FareTable;
+		unit<uint8>       FareTable_DOVA        := SourceData/Infrastructure/OVprijzen/FareTable_DOVA;
+		// the fare of an agency outside the concessions of its rules (OD_extra_attributen): its first general rule (without a line) when all
+		// its general rules have the same price, such as De Lijn or TESO. An agency whose price differs per concession has none, and a ride of it
+		// in another concession gets the fare of that concession (DOVA).
+		unit<uint8>       FareTable_General     := select_with_org_rel(FareTable/Mode_Agency_CG_Line_identifier == FareTable/Mode_Agency_CG_identifier)
+		{
+			attribute<string> Agency := FareTable/Mode_Agency_identifier[org_rel];
+			attribute<string> Fare   := Agency + '|' + string(FareTable/FixedPrice[org_rel]) + '|' + string(FareTable/VariablePrice[org_rel]) + '|' + string(FareTable/RideSurcharge[org_rel]);
+		}
+		unit<uint32>      FareTable_GeneralFares := unique_uint32(FareTable_General/Fare)
+		{
+			attribute<string> Agency := rjoin(values, FareTable_General/Fare, FareTable_General/Agency);
+		}
+		unit<uint32>      FareTable_AgencyWide  := unique_uint32(FareTable_General/Agency)
+		{
+			attribute<uint32>    NrFares  := pcount(rlookup(FareTable_GeneralFares/Agency, values));
+			attribute<FareTable> Rule_rel := NrFares == 1 ? FareTable_General/org_rel[rlookup(values, FareTable_General/Agency)] : value(null_b, FareTable), Descr = "The rule of the agency outside the concessions of its rules; null when its general rules differ in price.";
+		}
+		unit<uint32>      Provincie             := SourceData/RegioIndelingen/Provincie;
+		unit<uint8>       Concessiegebied       := SourceData/RegioIndelingen/Concessiegebied;
+		unit<uint32>      CoropP                := SourceData/RegioIndelingen/CoropP;
+		unit<uint32>      c_NS_start_end        := /SourceData/Infrastructure/OVprijzen/NS/NS_TariffUnits_matrix/c_NS_start_end;
+		unit<uint32>      TariffUnitsMatrix     := Infrastructure/OVprijzen/NS/NS_TariffUnits_matrix/ODMatrix;
+		unit<uint32>      NS_FareByTariffUnits  := /SourceData/Infrastructure/OVprijzen/NS/NS_FareByTariffUnits;
+		unit<uint8>       TariffUnitFareTables  := /SourceData/Infrastructure/OVprijzen/TariffUnitFareTables;
+		unit<uint32>      TariffUnitNumbers     := /SourceData/Infrastructure/OVprijzen/TariffUnitNumbers;
+		unit<uint32>      TariffUnitFaresByTable := /SourceData/Infrastructure/OVprijzen/TariffUnitFaresByTable;
+		unit<uint16>      ToBeCalculated_Chains := /Classifications/Chains/ToBeCalculated;
+		unit<uint16>      Allowed_ChainsK       := /Classifications/Chains/Allowed;
+		
+		unit<uint32> PTnet_prep := =impl/PT_path_str+''
+		{
+			attribute<bool> IsSub_from := From_Time_rel >= impl/FirstDepartureMoment ;
+			attribute<bool> IsSub_to   := To_Time_rel   < impl/LastArrivalMoment;
+			attribute<bool> IsSub_dur  := duration <= convert(ModelParameters/MaxPTTime , s_f);
+			attribute<bool> IsFlexLink := MakeDefined(Routes/IsFlex[Route_rel], false), Descr = "is this a link of a flex line? Waiting links carry the Route_rel of their trip and so are included; MakeDefined, because a null condition silently counts as false in select_with_attr_by_cond.";
+			attribute<bool> IsRegionalLink := MakeDefined(/Classifications/Agencies/IsRO[Routes/Agency_rel[Route_rel]], false), Descr = "does the link belong to a trip of a regional agency (Classifications/Agencies/IsRO)? Judged by the agency of its route, which for a scheduled link is its own agency, so that the waiting links, which have no agency, are in Set_R too and a ride continues past a stop where the vehicle stands still.";
+			attribute<bool> IsRideLink     := Duration > 0f || (LinkType_rel == /Classifications/LinkTypes/V/Scheduled && Duration == 0f && From_Stop_rel != To_Stop_rel), Descr = "Can a ride run over the link: a link that takes time, or a scheduled link of 0 seconds between two stops, which the feed has wherever a vehicle reaches the next stop in the same minute? A row without a duration, a moment of GTFS/GetWaitingAtStop without a waiting link, stays out.";
+		}
+
+		// without flex (ModelParameters/Advanced/IncludeFlex = FALSE) all links of flex lines leave both networks (Set_L admits waiting
+		// links of flex trips at stations, hence there as well). Empty when flex takes part, so that the select expressions of Set_R and Set_L
+		// then have no flex condition at all. This is exact, because in Set_R/Set the connected Components are per route (NodeSet =
+		// (time, stop, route)): leaving out flex links removes exactly the flex Components and touches no other ride.
+		parameter<string> FlexSelection_str     := ModelParameters/Advanced/IncludeFlex ? '' : ' && not(PTnet_prep/IsFlexLink)';
+
+		container         Set_R                 := Get_Windowed_Agency_Set_T(' && PTnet_prep/IsRegionalLink && PTnet_prep/IsRideLink' + impl/FlexSelection_str), Descr = "The links of the regional network in the analysis window: the scheduled links and the waiting links of the trips of the regional agencies (PTnet_prep/IsRegionalLink).", using = "impl";
+		// The L network: the agencies with the NS fare (Agencies/IsLnet: NS and, NS International) without the trains on which an NS
+		// ticket never applies (Routes/IsWithoutNSTicket: the products of OVprijzen/NS/TrainsWithoutNSTicket, such as Eurostar and Nightjet), plus the waiting links at NS stations.
+		container         Set_L                 := Get_Windowed_Agency_Set_T(' && (('+impl/PT_path_str+'/Agency_rel->IsLnet && not('+impl/PT_path_str+'/Route_rel->IsWithoutNSTicket)) || ('+impl/PT_path_str+'/Mode_rel == impl/Modes/V/Waiting && IsDefined('+impl/PT_path_str+'/c_NS_start_end_rel))) && PTnet_prep/IsRideLink' + impl/FlexSelection_str);
+		
+		unit<uint32> All_Time_Stops := union_unit_uint32(OD_L/Result, OD_R/Result), Descr = "All rides of OD_L and OD_R together, with their boarding and alighting events (time, stop), of which uq_c_FromTime_Stop and uq_c_ToTime_Stop take the unique ones."
+		{
+			attribute<impl/c_Time_Stops> c_FromTime_Stop_rel := union_data(., OD_L/Result/c_FromTime_Stop_rel, OD_R/Result/c_FromTime_Stop_rel);
+			attribute<impl/c_Time_Stops> c_ToTime_Stop_rel   := union_data(., OD_L/Result/c_ToTime_Stop_rel  , OD_R/Result/c_ToTime_Stop_rel  );
+		}
+		#include<MakeODs.dms>
+		
+		unit<uint32> BlockSelections := Impl/Stops, Descr = "The stops, each with the stop block of the chain step in which the chains that board there are calculated."
+		{
+			attribute<.>           rnd_rel   := rnd_permutation(0, .);
+			attribute<BlockDomain> Block_rel := =ModelParameters/Impl/PT_Chains_VStopBlocks
+			                                    ? 'OD_VStops/Block_rel[invert(OD_VStops/org_rel)]'
+			                                    : 'value(rnd_rel / StopBlockSize, BlockDomain)'
+			, Descr = "The stop block of the chain step in which a chain boarding at this stop is calculated: a random block of StopBlockSize stops, or for an OD pair and with PT_Chains_OriginStopsOnly the block of the stop in OD_VStops, and no block for a stop that the origins do not reach.";
+		}
+		parameter<uint32> StopBlockSize := = ModelParameters/Impl/PT_Chains_VStopBlocks
+		                                    ? 'ModelParameters/Advanced/MaxStopBlockSize'
+		                                    : 'max_elem(ModelParameters/Advanced/MaxStopBlockSize, (#BlockSelections + ModelParameters/Advanced/NumberOfStopBlocks - 1) / ModelParameters/Advanced/NumberOfStopBlocks)'
+		, Descr = "The number of stops per block of the whole model: MaxStopBlockSize, or more when the stops do not fit in NumberOfStopBlocks blocks of that size, as with a timetable or a selection of origins and destinations with more stops; an OD pair and a run with PT_Chains_OriginStopsOnly keep MaxStopBlockSize and take more blocks instead (NrStopBlocks).";
+		unit<uint32> OD_VStops := select_with_org_rel(/NetworkSetup/PublicTransport_Prep/OD_Stops/IsVStop[Stops/Place_rel])
+		, Descr = "Only in the OD pair mode and with PT_Chains_OriginStopsOnly: the stops that the origins reach with a pre-transport type (OD_Stops/IsVStop), dealt in a fixed random order over the stop blocks, so that the blocks differ at most one stop in size."
+		{
+			attribute<.>           rnd_rel   := rnd_permutation(0, .);
+			attribute<BlockDomain> Block_rel := value(rnd_rel % #BlockDomain, BlockDomain);
+		}
+		// Indirect, so that a run with all stops does not calculate OD_Stops. The count is here and not in ModelParameters/Advanced/NumberOfStopBlocks,
+		// because that setting goes into the metadata of every file that a run writes: an OD pair run without public transport would then
+		// calculate the stops of its origin as well.
+		parameter<uint32> NrStopBlocks := = ModelParameters/Impl/PT_Chains_VStopBlocks
+		                                    ? 'max_elem((/NetworkSetup/PublicTransport_Prep/OD_Stops/NrVStops + ModelParameters/Advanced/MaxStopBlockSize - 1) / ModelParameters/Advanced/MaxStopBlockSize, 1)'
+		                                    : 'ModelParameters/Advanced/NumberOfStopBlocks'
+		, Descr = "The number of stop blocks of the chain step: NumberOfStopBlocks, or for an OD pair and with PT_Chains_OriginStopsOnly as many blocks of at most MaxStopBlockSize stops as the stops that the origins reach need (OD_Stops/NrVStops); batch/WriteChainBlocks.ps1 calculates them in portions, an OD pair per block.";
+		unit<uint32> BlockDomain := range(0, NrStopBlocks), Descr = "The stop blocks of the chain step: NrStopBlocks blocks of at most StopBlockSize stops."
+		{
+			attribute<string> name        := 'Block_'+string(id(.)+1)+'of'+string(max(id(.))+1);
+			attribute<string> CacheName   := string(id(.)+1)+'of'+string(max(id(.))+1), Descr = "Name of the block cache in StorageBlockDir_Str, without 'Block_' to keep the path short.";
+			attribute<uint64> BlockOffset := min_elem(uint64(id(.)) * uint64(StopBlockSize), uint64(#BlockSelections));
+			attribute<uint64> BlockEnd    := min_elem(BlockOffset + uint64(StopBlockSize), uint64(#BlockSelections));
+			attribute<uint32> BlockSize   := =ModelParameters/Impl/PT_Chains_VStopBlocks ? 'pcount_uint32(OD_VStops/Block_rel)' : 'uint32(BlockEnd - BlockOffset)', Descr = "The number of stops in the block; for an OD pair and with PT_Chains_OriginStopsOnly those of OD_VStops.";
+		}
+	} 
+
+	container Create_Optimised_Network_Walking := Templates/CreateNetwork_Efficient_T(impl/Org, impl/Dest, SourceData/Infrastructure/OSM/Network_Walking, 'Walking', TRUE), Descr = "Network for pre- and post-transport.";
+	container Create_Optimised_Network_Cycling := Templates/CreateNetwork_Efficient_T(impl/Org, impl/Dest, SourceData/Infrastructure/Network_Cycling, 'Cycling', TRUE), Descr = "Network for pre- and post-transport over the cycling network of ModelParameters/Advanced/CyclingNetwork, OSM or the Fietsersbond.";
+
+	// Direct trips, the components WW, CC and Car. Direct holds per mode the full OD table from /NetworkSetup/PrivateTransport;
+	// Direct_OD below is that of the mode of a direct component (ModelParameters/Impl/AllowDirectWalking, -Cycling, -Car, which follow from
+	// the component; the list is in Classifications/DirectModes), and is empty for a public transport component. The final selection per
+	// block and departure moment of a direct component (PublicTransport/PerDepartureMoment_T, AllOptions) takes these rows and keeps per OD
+	// pair the Pareto front on MinimiseCriteria (price, time).
+	//
+	// Price per mode: walking and cycling get a time valuation (Direct_*_Time_Costs), which counts in Price only when
+	// Include*CostsInPrice is on; the car gets a cost price, Car_FixedCosts_PerTrip plus distance x Car_CostPerKm. Price_Augm is
+	// the time valuation itself for walking and cycling, and equal to Price for the car, for which there is no time valuation. The car
+	// travel time is that of Car_CongestionMoment_ForDirect.
+	unit<uint8>       DirectModes_Selected     := select_with_attr_by_cond(/Classifications/DirectModes, /Classifications/DirectModes/Allowed)
+	,	Descr = "The direct mode of a direct component; none for a public transport component.";
+	
+	container Direct : Descr = "The direct trips per mode, each a full OD table with travel time, distance and price: Walking, Cycling and the car per congestion moment."
+	{
+		unit<uint64> Walking := /NetworkSetup/PrivateTransport/Walking/Calc_Traveltimes_maxspeed_Walking/Traveltimes
+		{
+			attribute<s>          Duration_seconds := convert(impedance, s);
+			attribute<dam>        Distance         := alt_imp[dam];
+			attribute<Ct>         Price_Augm       := rounded_convert(Duration_seconds[min_f] * /ModelParameters/Direct_Walking_Time_Costs, Ct);
+			attribute<Ct>         Price            := =/ModelParameters/Advanced/IncludeWalkingCostsInPrice ? 'Price_Augm' : 'const(0, ., Ct)';
+			attribute<impl/Modes> Mode_rel         := const(impl/Modes/V/Walking, .);
+		}
+		
+		unit<uint64> Cycling := /NetworkSetup/PrivateTransport/Cycling/Calc_Traveltimes_maxspeed_Cycling/Traveltimes
+		{
+			attribute<bool>       IsOwnZone        := impl/OwnDest_rel[OrgZone_rel] == DstZone_rel, Descr = "Is the destination the own neighbourhood of the origin (impl/OwnDest_rel)? Then the trip takes 0 minutes, without Cycling_StartTime.";
+			attribute<s>          Duration_seconds := IsOwnZone ? 0[s] : convert(impedance[min_f] + /ModelParameters/Cycling_StartTime, s);
+			attribute<dam>        Distance         := alt_imp[dam];
+			attribute<Ct>         Price_Augm       := rounded_convert(Duration_seconds[min_f] * /ModelParameters/Direct_Cycling_Time_Costs, Ct);
+			attribute<Ct>         Price            := =/ModelParameters/Advanced/IncludeCyclingCostsInPrice ? 'Price_Augm' : 'const(0, ., Ct)';
+			attribute<impl/Modes> Mode_rel         := const(impl/Modes/V/Cycling, .);
+		}
+		
+		// The car OD table with distance (the _w_AltImp variant of PrivateTransport_Car_T: alt_imp is the distance in km), from TomTom or
+		// OSM. With ParetoLegs_Car the _pareto variant: per OD pair the (travel time, distance) front, so several rows per pair, of which the
+		// final selection keeps the non-dominated part per pair. The price follows on reading: distance x Car_CostPerKm +
+		// Car_FixedCosts_PerTrip.
+		//
+		// One cache per congestion moment following the MMD rules of GeoDMS (ObjectVision/GeoDMS#1245): Calc_Car is the calculating side,
+		// Write_Car the holder that stores only the four columns, with the travel time rounded to whole seconds (uint16, as in the chain
+		// cache) and the distance to whole metres (uint32), Read_Car the bare reader (it declares nothing; the
+		// dictionary of the mmd supplies the columns) and Car (CarFront_T) the derived values, the summary per OD pair and the front
+		// (Car/Front, all rows of the cache). The signature (Signature) carries everything that determines the content; the name holds only the road network, the
+		// moment, the origin and destination sets and a hash of the signature. Calculate Write_Car first
+		// (batch/UpdateAll.cmd cars does the moments of MakeUnlinkedData/Step4_DirectCar/Moments), then reload.
+		unit<uint8> CarMoments := range(uint8, 0b, uint8(4 + (/ModelParameters/Impl/CarTimeDependent ? #/ModelParameters/Impl/PartOfDay_Moments : 0)))
+		,	Descr = "The congestion moments with a cache of the direct car trip: the three rush hours and free flow (TomTom: Freeflow, OSM: MaxSpeed), of which Car_CongestionMoment_ForDirect picks one, and with CarTimeDependent a time-dependent cache TD<moment> per departure moment of the part of the day (TD07h00m, Impl/PartOfDay_Moments, the same in every run, so that every run can compute the signature of the car output), which PerDepartureMoment_T/CarRows reads per block. The three rush hours are named here and not taken from PartsOfDay, because only they have a static matrix in PrivateTransport_Car_T/Traveltimes; a new row of PartsOfDay needs none, as its direct trip is time-dependent with TomTom and uses MaxSpeed with OSM."
+		{
+			attribute<string> name := ='union_data(., ''Morning'', ''Afternoon'', ''Evening'', '+quote(/ModelParameters/UseTomTomNetworkForCars ? 'Freeflow' : 'MaxSpeed')
+			                          + (/ModelParameters/Impl/CarTimeDependent ? ', ' + asList(quote('TD' + /ModelParameters/Impl/PartOfDay_Moments/Shrt), ', ') : '') + ')';
+		}
+		container CarPerMoment := for_each_ne(CarMoments/name, 'DirectCar_T('+quote(CarMoments/name)+')')
+		,	Descr = "Per congestion moment: Write_Car (writes the cache), Read_Car (reads it) and Car (with price, the summary per OD pair in Summary and the front in Car/Front).";
+
+		Template DirectCar_T : Descr = "Template for the direct car trip at one congestion moment or departure moment: its signature and name, the writer and reader, the links of the routes in the OD pair mode, and the car trip read from it (Car)."
+		{
+			parameter<string> Moment;
+			///
+			parameter<bool>   IsTD            := substr(Moment, 0, 2) == 'TD', Descr = "Is this a time-dependent cache of a departure moment (CarTimeDependent)?";
+			unit<uint64>      Calc_Car        := = IsTD
+			                                     ? '/NetworkSetup/PrivateTransport/Car/Traveltimes/TD/' + Moment + '/impedanceMatrix'
+			                                     : '/NetworkSetup/PrivateTransport/Car/Traveltimes/'+Moment+(/ModelParameters/UseTomTomNetworkForCars ? '_TomTom' : '_OSM')+'_w_AltImp'+(/ModelParameters/Advanced/ParetoLegs_Car ? '_pareto' : '')+'/impedanceMatrix'
+			,	Descr = "The calculating side: the (Pareto) distance matrix of PrivateTransport_Car_T at this moment, or the time-dependent search of this departure moment (Traveltimes/TD); not for direct use, since Write_Car writes it and Car reads it back.";
+			parameter<km_hr>  MaxSpeed        := MakeDefined(rjoin(IsTD ? /ModelParameters/Impl/Car_CongestionMoment_ForDirect : Moment, /ModelParameters/Impl/CongestionTimes/name, /ModelParameters/Impl/CongestionTimes/MaxSpeed), 0[km_hr]), Descr = "The speed cap of this moment (0 = none) for the cache name; for a time-dependent cache that of the congestion moment.";
+			parameter<string> TD_Tag          := IsTD
+			                                     ? '_td-' + /ModelParameters/Impl/Car_CongestionMoment_ForDirect + '-' + string(/ModelParameters/Advanced/CarTD_WindowStart / 60) + 'min-' + string(/ModelParameters/Advanced/CarTD_NrSlots) + 'x' + string(/ModelParameters/Impl/CarTD_SlotSeconds) + 's-st' + string(/ModelParameters/Car_StartTime) + (/ModelParameters/Advanced/CarTD_Search == 'scalar' ? '-scalar' : '')
+			                                     : ''
+			,	Descr = "Part of the signature of a time-dependent cache: the reference congestion moment, the window (start in minutes, number of time slots), Car_StartTime (which shifts the departure time on the network) and the search.";
+			parameter<string> Signature       := 'DirectCar_' + Moment
+			                                     + (/ModelParameters/UseTomTomNetworkForCars
+			                                         ? '_TomTom-' + /SourceData/Infrastructure/TomTom/file_date + '_' + /ModelParameters/CongestionSpeed_DaySelection
+			                                         : '_OSM-' + /SourceData/Infrastructure/OSM/file_date)
+			                                     + '_MaxTime-' + string(/ModelParameters/MaxCarTime) + 'min'
+			                                     + '_ORG-' + /ModelParameters/Impl/OrgSet_string + '_DEST-' + /ModelParameters/Impl/DestSet_string + /ModelParameters/Impl/OrgDest_Tag
+			                                     + (MaxSpeed > 0[km_hr] ? '_vmax' + string(round(MaxSpeed)) : '')
+			                                     + /ModelParameters/Impl/CarNetwork_Tag
+			                                     + /ModelParameters/Impl/ParetoLegs_Car_FileTag + TD_Tag + /ModelParameters/Impl/CarNetwork_Revision
+			,	Descr = "Signature of the cache: congestion moment, network and edition, MaxCarTime, the origins and destinations with what places them (Impl/OrgDest_Tag), speed cap, car network settings (Impl/CarNetwork_Tag), Pareto tag, TD_Tag and revision; price and parking time follow on reading, and so does the start time of a cache that is not time-dependent; in a time-dependent cache the start time shifts the departure on the network and is in TD_Tag.";
+			container         Hash            := /Templates/StringHash_T(Signature);
+			parameter<string> NetTag          := /ModelParameters/UseTomTomNetworkForCars
+			                                     ? 'TT' + replace(/SourceData/Infrastructure/TomTom/file_date, 'yr', '', '_', '-')
+			                                     : 'OSM' + /SourceData/Infrastructure/OSM/file_date
+			,	Descr = "The road network in the cache name: TT and the TomTom edition (TT2025-12 for yr2025_12) or OSM and the date of the OSM extract; a car cache depends on the edition, not on the analysis date, so Y2025 and Y2026 share yr2025_12.";
+			parameter<string> StorageBase_Str := /ModelParameters/Impl/IntermediateResultsDir + '/DirectCar_' + NetTag + '_' + Moment + '_' + /ModelParameters/Impl/OrgSet_PathTag + '_' + /ModelParameters/Impl/DestSet_PathTag + /ModelParameters/Impl/CarNetwork_Revision + '_' + Hash/Hex
+			,	Descr = "Name of the cache without extension: the road network (NetTag), the congestion moment, the origin and destination sets in short (OrgSet_PathTag), the revision and the rest as a hash of Signature, such as DirectCar_TT2025-12_TD07h00m_b2025_b2025_r4_4ff0c20f.";
+			parameter<string> StorageName_Str := StorageBase_Str + '.mmd';
+			container         Sig             := /Templates/Signature_T(StorageName_Str, StorageName_Str + '/signature.txt', Signature, strlen('/0Dictionary.dms'))
+			,	Descr = "The signature in the folder of the cache (signature.txt, next to 0Dictionary.dms): Write_Car writes it, Read_Car checks it.";
+			parameter<bool>   IsWritten       := Sig/IsChecked && ExistingFile('', expand(., StorageName_Str + '/0Dictionary.dms')) != '' && (not(/ModelParameters/Impl/IsOD && IsTD) || ExistingFile('', expand(., LinksName_Str)) != '')
+			,	Descr = "Is there a cache with the signature of the current settings: its signature and the dictionary of the mmd, in the OD pair mode also the links? Write_Car writes the signature before it calculates and the dictionary only when it writes the cache.";
+			container         ForBatch        : Descr = "IsWritten for batch/UpdateAll.cmd cars, without a metadata file beside it (as GenerateOutput/ForBatch)."
+			{
+				container ExportSettings { container MetaInfo; }
+				parameter<string> CacheState := IsWritten ? 'written' : 'missing', StorageName = "='%LocalDataProjDir%/batch_log/car_cache_' + Moment + '.txt'", StorageType = "str"
+				,	Descr = "written or missing, in batch_log/car_cache_<moment>.txt; batch/UpdateAll.cmd cars skips a moment whose cache is written.";
+			}
+			unit<uint64> Write_Car := Calc_Car, StorageName = "=StorageName_Str", ExplicitSuppliers = "='Sig/ForWriting' + (/ModelParameters/Impl/IsOD && IsTD ? ';Write_CarLinks/links' : '')"
+			,	Descr = "Writes the distance matrix of the direct car trip at this moment to StorageName_Str, with the signature beside it (Sig); calculate this item to make or remake the cache."
+			{
+				attribute<s>         impedance   := rounded_convert(Calc_Car/Car_Time, s), Descr = "The travel time of the route, rounded to whole seconds.";
+				attribute<m_uint32>  alt_imp     := rounded_convert(Calc_Car/Car_Distance, m_uint32), Descr = "The distance of the route, rounded to whole metres.";
+				attribute<impl/org>  OrgZone_rel := Calc_Car/OrgZone_rel;
+				attribute<impl/dest> DstZone_rel := Calc_Car/DstZone_rel;
+			}
+			// THE LINKS OF THE ROUTES, only in the OD pair mode with a time-dependent cache: per route (a row of the cache) the links in
+			// the order of the trip, with the shape of the road from TomTom.
+			parameter<string> Links_Src       := '/NetworkSetup/PrivateTransport/Car/Traveltimes/TD/' + Moment;
+			parameter<string> LinksName_Str   := StorageBase_Str + '_links.gpkg';
+			container Write_CarLinks : StorageName = "=LinksName_Str", StorageType = "gdalwrite.vect"
+			,	Descr = "Writes the links of the routes to LinksName_Str (calculate Write_CarLinks/links); only in the OD pair mode with a time-dependent cache."
+			{
+				unit<uint32> links := =Links_Src + '/Links/Rows', ExplicitSuppliers = "Sig/ForWriting"
+				{
+					attribute<uint32> Route          := ='uint32(' + Links_Src + '/Links/Rows/Route_rel)', Descr = "The row of the route in the cache (Write_Car).";
+					attribute<uint32> Volgnr         := =Links_Src + '/Links/Rows/Volgnr';
+					attribute<rdc>    geometry (arc) := =Links_Src + '/LinkGeometry';
+				}
+			}
+			container Read_CarLinks : StorageName = "=LinksName_Str", StorageType = "gdal.vect", StorageReadOnly = "true"
+			{
+				unit<uint32> links
+				{
+					attribute<uint32> Route;
+					attribute<uint32> Volgnr;
+					attribute<rdc>    geometry (arc);
+				}
+			}
+			unit<uint64>      Read_Car        : StorageName = "=Sig/ForReading", StorageReadOnly = "true"
+			,	Descr = "Bare reader of the cache, declaring nothing; it fails when the signature is missing or differs (Sig/CheckGate), so when the cache does not exist, calculate Write_Car first.";
+			container         Car             := CarFront_T(Read_Car, Read_Car/impedance, Read_Car/alt_imp, Read_Car/OrgZone_rel, Read_Car/DstZone_rel)
+			,	Descr = "The direct car trip from the whole cache: per OD pair the fastest route (scalar) or the (travel time, distance) front (ParetoLegs_Car), with price, the summary per OD pair in Summary and the front, all rows of the cache, in Front.";
+		}
+
+		// The direct car trip from (part of) a car cache: Rows with the four columns of the cache, the derived values per route, the
+		// summary per OD pair and the front (Front). DirectCar_T takes the whole cache; with CarTimeDependent the final selection of each
+		// block and departure moment takes only the rows of the origins of its block (PerDepartureMoment_T, DirectCar). The paths
+		// are absolute: within a block the origin set of the block is also called impl/org.
+		Template CarFront_T
+		{
+			unit<uint64>        Rows;
+			attribute<s>        impedance (Rows);
+			attribute<m_uint32> alt_imp   (Rows);
+			attribute</NetworkSetup/PublicTransport_Prep/impl/org> OrgZone_rel (Rows);
+			attribute</NetworkSetup/PublicTransport_Prep/impl/dest> DstZone_rel (Rows);
+			///
+			attribute<string>  Org_Dest         (Rows) := string(OrgZone_rel) + '_' + string(DstZone_rel);
+			parameter<s>       StartAndParking         := rounded_convert(/ModelParameters/Car_StartTime + /ModelParameters/Car_ParkingTime, s), Descr = "Car_StartTime plus Car_ParkingTime in whole seconds, so that the travel time stays a whole number of seconds.";
+			attribute<bool>    IsOwnZone        (Rows) := /NetworkSetup/PublicTransport_Prep/impl/OwnDest_rel[OrgZone_rel] == DstZone_rel, Descr = "Is the destination the own neighbourhood of the origin (impl/OwnDest_rel)? Then the trip takes 0 minutes, without StartAndParking.";
+			attribute<s>       Duration_seconds (Rows) := IsOwnZone ? 0[s] : impedance + StartAndParking;
+			attribute<dam>     Distance         (Rows) := rounded_convert(convert(alt_imp, m), dam), Descr = "The distance of the route.";
+			attribute<Euro>    Cost_Euro        (Rows) := /ModelParameters/Car_FixedCosts_PerTrip + convert(alt_imp, km) * /ModelParameters/Car_CostPerKm, Descr = "Distance x Car_CostPerKm plus the fixed amount per trip.";
+			attribute<Ct>      Price            (Rows) := =/ModelParameters/Advanced/IncludeCarCostsInPrice ? 'rounded_convert(Cost_Euro, Ct)' : 'const(0, Rows, Ct)';
+			attribute<Ct>      Price_Augm       (Rows) := Price;
+			attribute</NetworkSetup/PublicTransport_Prep/impl/Modes> Mode_rel (Rows) := const(/NetworkSetup/PublicTransport_Prep/impl/Modes/V/Car, Rows);
+
+			// Summary per OD pair (Org_Dest): the number of routes in the front, the shortest and longest travel time, and the shortest and
+			// longest distance. In the scalar case nr_routes is 1 everywhere and min and max are equal.
+			attribute<uint64>  od_key           (Rows) := uint64(OrgZone_rel) * uint64(#/NetworkSetup/PublicTransport_Prep/impl/dest) + uint64(DstZone_rel);
+			unit<uint64> Summary := unique(od_key)
+			,	Descr = "Per OD pair: nr_routes, min_impedance, max_impedance, min_alt_imp and max_alt_imp."
+			{
+				attribute</NetworkSetup/PublicTransport_Prep/impl/org> OrgZone_rel := value(values / uint64(#/NetworkSetup/PublicTransport_Prep/impl/dest), /NetworkSetup/PublicTransport_Prep/impl/org);
+				attribute</NetworkSetup/PublicTransport_Prep/impl/dest> DstZone_rel := value(mod(values, uint64(#/NetworkSetup/PublicTransport_Prep/impl/dest)), /NetworkSetup/PublicTransport_Prep/impl/dest);
+				attribute<string> Org_Dest      := string(OrgZone_rel) + '_' + string(DstZone_rel);
+				attribute<uint32> nr_routes     := uint32(pcount(../Summary_rel)), Descr = "The number of routes of the pair; converted because pcount over a uint64 domain gives uint64.";
+				attribute<s>        min_impedance := min(../impedance, ../Summary_rel);
+				attribute<s>        max_impedance := max(../impedance, ../Summary_rel);
+				attribute<m_uint32> min_alt_imp   := min(../alt_imp, ../Summary_rel);
+				attribute<m_uint32> max_alt_imp   := max(../alt_imp, ../Summary_rel);
+			}
+			attribute<Summary> Summary_rel      (Rows) := rlookup(od_key, Summary/values);
+			parameter<uint32>  stat_rows               := sum(Summary/nr_routes);
+			parameter<uint64>  stat_od_pairs           := #Summary;
+			parameter<uint32>  stat_front_max          := max(Summary/nr_routes);
+			parameter<float32> stat_front_mean         := float32(stat_rows) / float32(stat_od_pairs);
+
+			// The front is the cache as it is, without thinning on reading: the search that made it already keeps, in order of distance (the
+			// price), a longer route only when it is more than CarFrontEpsilon faster than the shorter routes it keeps (ObjectVision/GeoDMS#1282),
+			// and that epsilon is in the signature of the cache. The same rule applied to the rounded values of the cache would drop routes that
+			// pass it by less than a second or a metre.
+			unit<uint64> Front := Rows
+			,	Descr = "The routes that take part in Direct_OD: all rows of the cache, with their derived values."
+			{
+				attribute<Rows>    org_rel          := id(Rows);
+				attribute<s>       impedance        := ../impedance;
+				attribute<m_uint32> alt_imp         := ../alt_imp;
+				attribute</NetworkSetup/PublicTransport_Prep/impl/org> OrgZone_rel := ../OrgZone_rel;
+				attribute</NetworkSetup/PublicTransport_Prep/impl/dest> DstZone_rel := ../DstZone_rel;
+				attribute<s>       Duration_seconds := ../Duration_seconds;
+				attribute<dam>     Distance         := ../Distance;
+				attribute<Ct>      Price            := ../Price;
+				attribute<Ct>      Price_Augm       := ../Price_Augm;
+				attribute</NetworkSetup/PublicTransport_Prep/impl/Modes> Mode_rel := ../Mode_rel;
+			}
+		}
+
+		// The direct car trip that takes part in the front: the moment of Car_CongestionMoment_ForDirect.
+		unit<uint64> Car := ='CarPerMoment/'+/ModelParameters/Impl/Car_CongestionMoment_ForDirect+'/Car/Front'
+		,	Descr = "The direct car trip at the congestion moment Car_CongestionMoment_ForDirect, from the cache of CarPerMoment/<moment>, where the front and the summary can be viewed."
+		{
+			attribute<s>          Duration_seconds := ='CarPerMoment/'+/ModelParameters/Impl/Car_CongestionMoment_ForDirect+'/Car/Front/Duration_seconds';
+			attribute<dam>        Distance         := ='CarPerMoment/'+/ModelParameters/Impl/Car_CongestionMoment_ForDirect+'/Car/Front/Distance';
+			attribute<Ct>         Price            := ='CarPerMoment/'+/ModelParameters/Impl/Car_CongestionMoment_ForDirect+'/Car/Front/Price';
+			attribute<Ct>         Price_Augm       := ='CarPerMoment/'+/ModelParameters/Impl/Car_CongestionMoment_ForDirect+'/Car/Front/Price_Augm';
+			attribute<impl/Modes> Mode_rel         := ='CarPerMoment/'+/ModelParameters/Impl/Car_CongestionMoment_ForDirect+'/Car/Front/Mode_rel';
+			attribute<impl/org>   OrgZone_rel      := ='CarPerMoment/'+/ModelParameters/Impl/Car_CongestionMoment_ForDirect+'/Car/Front/OrgZone_rel';
+			attribute<impl/dest>  DstZone_rel      := ='CarPerMoment/'+/ModelParameters/Impl/Car_CongestionMoment_ForDirect+'/Car/Front/DstZone_rel';
+		}
+	}
+	
+	// With CarTimeDependent the car trip depends on the departure moment: it is then not in Direct_OD but in a cache of its own
+	// per moment (Direct/CarPerMoment/TD<moment>), from which the final selection of each block and moment reads the rows of its origins
+	// (PerDepartureMoment_T, CarRows and DirectCar_M); Direct_OD is then empty.
+	unit<uint8>       DirectModes_TI           := select_with_attr_by_cond(DirectModes_Selected, not(/ModelParameters/Impl/CarTimeDependent && DirectModes_Selected/name == 'Car'))
+	,	Descr = "The direct mode of the component when it does not depend on the departure moment: none for a public transport component, and none for Car with CarTimeDependent.";
+	parameter<bool>   HasDirectTI              := #DirectModes_TI > 0;
+	unit<uint64> Direct_OD := = HasDirectTI ? 'union_unit_uint64('+asList('Direct/'+DirectModes_TI/name, ',')+')' : 'range(uint64, 0u64, 0u64)'
+	,	Descr = "The direct trips of the component as a full OD table, when they do not depend on the departure moment (DirectModes_TI), else empty; PublicTransport/Direct_OD selects them per block."
+	{
+		attribute<impl/org>   OrgZone_rel      := = HasDirectTI ? 'union_data(., '+asList('Direct/'+DirectModes_TI/name+'/OrgZone_rel', ',')+')' : 'const(value(null_u, impl/org), .)';
+		attribute<impl/dest>  DstZone_rel      := = HasDirectTI ? 'union_data(., '+asList('Direct/'+DirectModes_TI/name+'/DstZone_rel', ',')+')' : 'const(value(null_u, impl/dest), .)';
+		attribute<s>          Duration_seconds := = HasDirectTI ? 'union_data(., '+asList('Direct/'+DirectModes_TI/name+'/Duration_seconds', ',')+')' : 'const(0[s], .)';
+		attribute<dam>        Distance         := = HasDirectTI ? 'union_data(., '+asList('Direct/'+DirectModes_TI/name+'/Distance', ',')+')' : 'const(0[dam], .)';
+		attribute<Ct>         Price            := = HasDirectTI ? 'union_data(., '+asList('Direct/'+DirectModes_TI/name+'/Price', ',')+')' : 'const(0[Ct], .)';
+		attribute<Ct>         Price_Augm       := = HasDirectTI ? 'union_data(., '+asList('Direct/'+DirectModes_TI/name+'/Price_Augm', ',')+')' : 'const(0[Ct], .)';
+		attribute<impl/Modes> Mode_rel         := = HasDirectTI ? 'union_data(., '+asList('Direct/'+DirectModes_TI/name+'/Mode_rel', ',')+')' : 'const(impl/Modes/V/Car, .)';
+	}
+	
+	container         TimeInvariantConnections :=
+		for_each_ne(
+			TimeInvariantTypes/name
+			, 'Create_TimeInvariantConnection_T('+string(id(TimeInvariantTypes))+'[TimeInvariantTypes])'
+		), Descr = "The routes of the time-invariant connections, the pre- and post-transport, one container per type of TimeInvariantTypes.";
+	
+	Template Create_TimeInvariantConnection_T  : using = "/SourceData/Infrastructure/GTFS/RelevantSelection", Descr = "Template for the routes of one pre- or post-transport type over its walking or cycling network (Templates/CreateNetwork_Pedestrian_Bike_T)."
+	{
+		parameter<TimeInvariantTypes> TimeInvariantTypes_rel;
+		///
+		parameter<string> ConnectionType := TimeInvariantTypes/ConnectionType[TimeInvariantTypes_rel];
+		parameter<string> Mode           := TimeInvariantTypes/Mode[TimeInvariantTypes_rel];
+		parameter<string> OriginSet      := TimeInvariantTypes/OriginSet[TimeInvariantTypes_rel];
+		parameter<string> DestinationSet := TimeInvariantTypes/DestinationSet[TimeInvariantTypes_rel];
+		parameter<string> Mode_abbrev    := TimeInvariantTypes/Mode_abbrev[TimeInvariantTypes_rel];
+		parameter<Modes>  Mode_rel       := TimeInvariantTypes/Mode_rel[TimeInvariantTypes_rel];
+		parameter<string> NetworkType    := TimeInvariantTypes/NetworkType[TimeInvariantTypes_rel];
+		parameter<string> VN_Transport   := TimeInvariantTypes/VN_Transport[TimeInvariantTypes_rel];
+		unit<uint32>      Network        := =NetworkType == 'Cycling' ? 'SourceData/Infrastructure/Network_Cycling' : 'SourceData/Infrastructure/OSM/Network_'+NetworkType;
+		
+		container         Create_Routes  := ='Templates/CreateNetwork_Pedestrian_Bike_T(
+		                                        PublicTransport_Prep/Impl/'+OriginSet+ //inStart
+		                                        ', PublicTransport_Prep/Impl/'+DestinationSet+ //inEnd
+		                                        ', Network' //Roads
+		                                        ', Mode' //TravelMode
+		                                        ', NetworkType' //NetworkType
+		                                        ', ConnectionType' //ConnectionType
+		                                        ', Create_Optimised_Network_'+Mode+ //Optimised_Network
+		                                    ')';
+	}
+
+	// THE PRE- AND POST-TRANSPORT CONNECTIONS: once per analysis date, origin set and destination set the base sets, every neighbourhood
+	// and stop connected within the maximum walking or cycling time: walking and cycling to every stop and cycling from every stop. These
+	// are the candidates for the first and last leg of a journey. With PrePostTransportDecoupled each is a parquet file in IntermediateResults
+	// (PrePostTransport/<base set>/Write; batch/UpdateAll.cmd legs), which can also be used outside the model: per connection the neighbourhood
+	// (CBS code), the stop (GTFS stop_id and stop_name), the network travel time in whole seconds (uint16) and the distance in whole metres (uint32),
+	// rounded in Calc, so that a run computes the same with and without the cache. The name gives the neighbourhood set: Legs_B2025toStops_Walking_<hash>.parquet, Legs_Stops2B2025_Cycling_<hash>.parquet;
+	// the signature is beside it in <name>.signature.txt. Walking from a stop to the destinations is the mirror image of walking from
+	// the neighbourhoods to the stops when origins and destinations are the same set (WalkingMirror), because the walking network has no
+	// one-way links. Cycling is not: the Fietsersbond cycling network has one-way cycle paths. The connections do not depend on the PartOfDay
+	// or the component. The pre- and post-transport types of the components are a selection from them (Legs/<type>/ODMatrix): the route to a stop is the same whichever stops
+	// are targets, so Crm, Crmt and Cr are C to those stops, and rmC, rmtC, ovfC and rC are C from those stops, each with its own
+	// maximum time (which may not be longer than that of the base set). Start and parking time and the price follow on reading, as in
+	// Templates/CreateNetwork_Pedestrian_Bike_T.
+	parameter<bool>   WalkingMirror            := /ModelParameters/Impl/OrgSet_string == /ModelParameters/Impl/DestSet_string
+	,	Descr = "Are origins and destinations the same set? Then walking from a stop to a destination is the mirror image of walking from that neighbourhood to the stop, and there is no cache for Stops2Dest_Walking.";
+	unit<uint8> AllBaseSets : nrofrows = 4
+	{
+		attribute<string> name : ['Org2Stops_Walking', 'Org2Stops_Cycling', 'Stops2Dest_Walking', 'Stops2Dest_Cycling'];
+	}
+	unit<uint8>       BaseSets                 := select_with_attr_by_cond(AllBaseSets, not(WalkingMirror && AllBaseSets/name == 'Stops2Dest_Walking'))
+	,	Descr = "The base sets of the pre- and post-transport connections, each a Dijkstra over the whole walking or cycling network with the maximum time of its type.";
+	container         PrePostTransport         := for_each_ne(BaseSets/name, 'PrePostTransport_T(' + quote(BaseSets/name) + ')')
+	,	Descr = "Per base set the pre- and post-transport connections: Calc, Write, Read, and Connections, the one the model uses (ModelParameters/Advanced/PrePostTransportDecoupled).";
+	unit<uint8>       BaseSets_ToDo            := ='select_with_attr_by_cond(BaseSets, not(union_data(BaseSets, ' + AsItemList('PrePostTransport/' + BaseSets/name + '/IsWritten') + ')))'
+	,	Descr = "The base sets without a cache with the current signature, which Write_PrePostTransport writes.";
+	parameter<string> Write_PrePostTransport   := 'Ready', ExplicitSuppliers = "=/ModelParameters/Advanced/PrePostTransportDecoupled ? asList('PrePostTransport/' + BaseSets_ToDo/name + '/WriteDone', ';') + (/ModelParameters/Impl/IsOD && #BaseSets_ToDo > 0 ? ';' + asList('PrePostTransport/' + BaseSets_ToDo/name + '/Write_Links/links', ';') : '') : ''"
+	,	Descr = "Writes the caches of the base sets that have none yet (BaseSets_ToDo; batch/UpdateAll.cmd legs, and output before its portions), in the OD pair mode also their links; writes nothing without ModelParameters/Advanced/PrePostTransportDecoupled.";
+
+	Template PrePostTransport_T : Descr = "Template for one base set of pre- and post-transport connections: Calc calculates them, Write and Read store them with their signature, Connections is the one the model uses, and in the OD pair mode the links of their routes."
+	{
+		parameter<string> TypeName;
+		///
+		parameter<TimeInvariantTypes> TimeInvariantTypes_rel        := rlookup(TypeName, TimeInvariantTypes/name);
+		parameter<bool>               IsPre                         := TimeInvariantTypes/VN_Transport[TimeInvariantTypes_rel] == 'V';
+		parameter<string>             NetworkTag                    := TimeInvariantTypes/NetworkType[TimeInvariantTypes_rel] == 'Cycling' ? /ModelParameters/Impl/CyclingNetwork_Tag : /ModelParameters/Impl/WalkingNetwork_Tag
+		,	Descr = "The network and the speed, for the signature: Impl/CyclingNetwork_Tag or Impl/WalkingNetwork_Tag, with the Fietsersbond network or the OSM network cache and the settings of the network building.";
+		parameter<string>             Signature                     := 'Legs_' + TypeName + '_' + NetworkTag
+		                                                               + '_MaxTime-' + string(TimeInvariantTypes/MaxTime[TimeInvariantTypes_rel]) + 'min'
+		                                                               + '_ORG-' + /ModelParameters/Impl/OrgSet_string + '_DEST-' + /ModelParameters/Impl/DestSet_string + /ModelParameters/Impl/OrgDest_Tag
+		                                                               + '_' + /ModelParameters/Impl/Analysis_date + (/ModelParameters/Impl/GTFS_file_date == /ModelParameters/Impl/Analysis_date ? '' : '_gtfs' + /ModelParameters/Impl/GTFS_file_date)
+		                                                               + '_places' + string(#impl/Places) + '-stops' + string(#impl/Stops)
+		                                                               + '_parquet_r3'
+		,	Descr = "Signature of the cache: the type, network and speed, the maximum time, the origins and destinations with the settings that place them (Impl/OrgDest_Tag), the stops (feed and analysis date, with the number of places and stops as a check), the format and the revision.";
+		container                     Hash                          := /Templates/StringHash_T(Signature);
+		parameter<string>             StorageBase_Str               := /ModelParameters/Impl/IntermediateResultsDir + '/Legs_' + replace(TypeName, 'Org2', /ModelParameters/Impl/OrgSet_NameTag + 'to', 'Dest', /ModelParameters/Impl/DestSet_NameTag) + '_' + Hash/Hex
+		,	Descr = "Name of the cache without extension: the type with the origin or destination set (OrgSet_NameTag: Legs_B2025toStops_Walking, Legs_Stops2B2025_Cycling) and the rest as a hash of Signature.";
+		parameter<string>             StorageName_Str               := StorageBase_Str + '.parquet';
+		container                     Sig                           := /Templates/Signature_T(StorageName_Str, StorageBase_Str + '.signature.txt', Signature, strlen('.signature.txt') - strlen('.parquet'))
+		,	Descr = "The signature beside the cache, in <name>.signature.txt: Write writes it, Read checks it.";
+		parameter<string>             DoneName_Str                  := StorageBase_Str + '.done';
+		parameter<bool>               IsWritten                     := Sig/IsChecked && ExistingFile('', expand(., DoneName_Str)) != '', Descr = "Is there a complete cache with the signature of the current settings: the signature fits and <name>.done exists, which WriteDone writes after the parquet?";
+		unit<uint64>                  Src                           := ='TimeInvariantConnections/' + TypeName + '/Create_Routes/ODMatrix';
+		attribute<impl/Places>        Neighbourhood_Place_rel (Src) := = IsPre ? 'Src/From_Place_rel' : 'Src/To_Place_rel';
+		attribute<impl/Places>        Stop_Place_rel          (Src) := = IsPre ? 'Src/To_Place_rel' : 'Src/From_Place_rel';
+		parameter<string>             GDAL_LayerCreationOptions     := 'COMPRESSION=ZSTD';
+		unit<uint32> Calc := range(uint32, 0, uint32(#Src))
+		,	Descr = "The connections of this base set as calculated in the run: per connection the neighbourhood, the stop, the network travel time and the distance."
+		{
+			attribute<Src>     Src_rel    := value(id(.), Src);
+			attribute<string>  BuurtCode  := impl/Places/label[Neighbourhood_Place_rel[Src_rel]];
+			attribute<string>  stop_id    := /SourceData/Infrastructure/GTFS/PublicTransportNet/Stops/stop_id[impl/Places/Stop_rel[Stop_Place_rel[Src_rel]]];
+			attribute<string>  stop_name  := impl/Stops/name[impl/Places/Stop_rel[Stop_Place_rel[Src_rel]]];
+			attribute<s>        Traveltime := rounded_convert(Src/impedance[Src_rel], s), Descr = "Network travel time of the connection in whole seconds, without start and parking time.";
+			attribute<m_uint32> TravelDist := rounded_convert(Src/alt_imp[Src_rel], m_uint32), Descr = "Distance of the connection in whole metres.";
+		}
+		container Write : StorageName = "=StorageName_Str", StorageType = "gdalwrite.vect"
+		,	Descr = "Writes Calc as parquet to StorageName_Str, with the signature beside it (Sig); calculate WriteDone to make the cache."
+		{
+			unit<uint32> Data := Calc, ExplicitSuppliers = "Sig/ForWriting"
+			{
+				attribute<string>  BuurtCode  := Calc/BuurtCode;
+				attribute<string>  stop_id    := Calc/stop_id;
+				attribute<string>  stop_name  := Calc/stop_name;
+				attribute<s>        Traveltime := Calc/Traveltime;
+				attribute<m_uint32> TravelDist := Calc/TravelDist;
+			}
+		}
+		// The signature is written before the parquet (Sig/ForWriting), so it does not show that the parquet is complete. WriteDone comes after
+		// Write/Data and writes <name>.done; IsWritten requires it, so that a parquet that an interrupted legs step left incomplete is made again.
+		parameter<string> WriteDone := 'Ready', ExplicitSuppliers = "Write/Data", StorageName = "=DoneName_Str", StorageType = "str"
+		,	Descr = "Writes the cache (Write/Data) and then <name>.done, the mark that the parquet is complete.";
+		unit<uint32> Read : StorageName = "=Sig/ForReading", StorageType = "gdal.vect", StorageReadOnly = "true"
+		,	Descr = "Reads the cache of Write; fails when the signature is missing or differs (Sig/CheckGate)."
+		{
+			attribute<string>  BuurtCode;
+			attribute<string>  stop_id;
+			attribute<s>        Traveltime;
+			attribute<m_uint32> TravelDist;
+		}
+		unit<uint32>                  Connections                   := = /ModelParameters/Advanced/PrePostTransportDecoupled && IsWritten ? 'Read' : 'Calc'
+		,	Descr = "The connections the model uses: read from the cache with ModelParameters/Advanced/PrePostTransportDecoupled when it exists, otherwise calculated in the run.";
+
+		// THE LINKS OF THE CONNECTIONS, only in the OD pair mode (ModelParameters/Impl/IsOD): per connection, in the order of the journey, the links
+		// of its route over the simplified network (Create_Routes/Links), each with its straight line, as a gpkg beside the cache.
+		parameter<string>             LinksName_Str                 := StorageBase_Str + '_links.gpkg';
+		container Calc_Links
+		{
+			unit<uint32> links := ='TimeInvariantConnections/' + TypeName + '/Create_Routes/Links/Rows'
+			{
+				attribute<Src>    Leg_rel        := ='TimeInvariantConnections/' + TypeName + '/Create_Routes/Links/Rows/Route_rel';
+				attribute<string> BuurtCode      := impl/Places/label[Neighbourhood_Place_rel[Leg_rel]];
+				attribute<string> stop_id        := /SourceData/Infrastructure/GTFS/PublicTransportNet/Stops/stop_id[impl/Places/Stop_rel[Stop_Place_rel[Leg_rel]]];
+				attribute<uint32> Volgnr         := ='TimeInvariantConnections/' + TypeName + '/Create_Routes/Links/Rows/Volgnr';
+				attribute<rdc>    geometry (arc) := ='TimeInvariantConnections/' + TypeName + '/Create_Routes/Links/Rows/geometry';
+			}
+		}
+		container Write_Links : StorageName = "=LinksName_Str", StorageType = "gdalwrite.vect"
+		,	Descr = "Writes the links of the connections to LinksName_Str; calculate Write_Links/links. Only in the OD pair mode."
+		{
+			unit<uint32> links := Calc_Links/links, ExplicitSuppliers = "Sig/ForWriting"
+			{
+				attribute<string> BuurtCode      := Calc_Links/links/BuurtCode;
+				attribute<string> stop_id        := Calc_Links/links/stop_id;
+				attribute<uint32> Volgnr         := Calc_Links/links/Volgnr;
+				attribute<rdc>    geometry (arc) := Calc_Links/links/geometry;
+			}
+		}
+		container Read_Links : StorageName = "=LinksName_Str", StorageType = "gdal.vect", StorageReadOnly = "true"
+		,	Descr = "Reads the links of Write_Links; only in the OD pair mode."
+		{
+			unit<uint32> links
+			{
+				attribute<string> BuurtCode;
+				attribute<string> stop_id;
+				attribute<uint32> Volgnr;
+				attribute<rdc>    geometry (arc);
+			}
+		}
+		parameter<bool>               LinksWritten                  := IsWritten && ExistingFile('', expand(., LinksName_Str)) != '';
+		container                     Links                         := = /ModelParameters/Advanced/PrePostTransportDecoupled && LinksWritten ? 'Read_Links' : 'Calc_Links'
+		,	Descr = "The links the model uses: read with ModelParameters/Advanced/PrePostTransportDecoupled when they exist, otherwise calculated in the run.";
+	}
+
+	container         Legs                     :=
+		for_each_ne(
+			TimeInvariantTypes/name
+			, 'Legs_T(' + string(id(TimeInvariantTypes)) + '[TimeInvariantTypes])'
+		), Descr = "Per pre- or post-transport type the candidate first or last legs: the connections of its base set (PrePostTransport), with the same columns as TimeInvariantConnections/<type>/Create_Routes/ODMatrix.";
+	Template Legs_T : Descr = "Template for the candidate legs of one pre- or post-transport type: a selection from the connections of its base set with its own stops and maximum time, with start and parking time and price added."
+	{
+		parameter<TimeInvariantTypes> TimeInvariantTypes_rel;
+		///
+		parameter<string>      Mode                          := TimeInvariantTypes/Mode[TimeInvariantTypes_rel];
+		parameter<bool>        IsPreTransport                := TimeInvariantTypes/VN_Transport[TimeInvariantTypes_rel] == 'V';
+		parameter<bool>        IsCycling                     := Mode == 'Cycling';
+		parameter<bool>        IsMirror                      := !IsPreTransport && Mode == 'Walking' && WalkingMirror, Descr = "Is this walking to the destinations as the mirror image of walking from the neighbourhoods to the stops (WalkingMirror)?";
+		parameter<string>      BaseType                      := IsMirror ? 'Org2Stops_Walking' : (IsPreTransport ? 'Org2Stops_' : 'Stops2Dest_') + Mode;
+		parameter<string>      StopSet                       := IsPreTransport ? TimeInvariantTypes/DestinationSet[TimeInvariantTypes_rel] : TimeInvariantTypes/OriginSet[TimeInvariantTypes_rel]
+		,	Descr = "The stops of this type: Stops (all), RM_Stops, RMT_Stops, R_Stops or OVF_Stops.";
+		parameter<min_f>       MaxTime                       := TimeInvariantTypes/MaxTime[TimeInvariantTypes_rel]
+		,	IntegrityCheck = "MaxTime <= TimeInvariantTypes/MaxTime[rlookup(BaseType, TimeInvariantTypes/name)]";
+		unit<uint32>           Src                           := ='PrePostTransport/' + BaseType + '/Connections';
+		// The neighbourhood is an origin in the pre-transport and a destination in the post-transport, also for the mirror image.
+		attribute<impl/Places> Neighbourhood_Place_rel (Src) := = IsPreTransport
+		                                                        ? 'invert(impl/Places/Origin_rel)[rlookup(Src/BuurtCode, impl/org/name)]'
+		                                                        : 'invert(impl/Places/Dest_rel)[rlookup(Src/BuurtCode, impl/dest/name)]';
+		attribute<impl/Places> Stop_Place_rel          (Src) := impl/Stops/Place_rel[rlookup(Src/stop_id, /SourceData/Infrastructure/GTFS/PublicTransportNet/Stops/stop_id)];
+		attribute<s_f>         Src_impedance           (Src) := convert(Src/Traveltime, s_f);
+		attribute<km>          Src_alt_imp             (Src) := convert(Src/TravelDist, km);
+		attribute<bool>        InStopSet               (Src) := = StopSet == 'Stops' ? 'const(TRUE, Src)' : 'IsDefined(impl/Places/' + StopSet + '_rel[Stop_Place_rel])';
+		attribute<bool>        Keep                    (Src) := InStopSet && Src_impedance <= convert(MaxTime, s_f);
+		unit<uint32> ODMatrix := select_with_org_rel(Keep)
+		{
+			attribute<impl/Places> From_Place_rel       := = IsPreTransport ? 'Neighbourhood_Place_rel[org_rel]' : 'Stop_Place_rel[org_rel]';
+			attribute<impl/Places> To_Place_rel         := = IsPreTransport ? 'Stop_Place_rel[org_rel]' : 'Neighbourhood_Place_rel[org_rel]';
+			attribute<s_f>         impedance            := Src_impedance[org_rel];
+			attribute<dam>         Distance             := Src_alt_imp[org_rel][dam];
+			// Start and parking time and price as in Templates/CreateNetwork_Pedestrian_Bike_T.
+			attribute<bool>        EndsAtICStation      := IsPreTransport && IsDefined(impl/Places/Ric_Stop_rel[To_Place_rel]);
+			parameter<min_f>       ExtraTime_min        := (IsCycling ? ModelParameters/Cycling_StartTime : 0[min_f])
+			                                               + (IsCycling && IsPreTransport ? ModelParameters/Advanced/Cycling_PreTransport_Penalty : 0[min_f]);
+			attribute<s_f>         ExtraTime_seconds    := = IsCycling && IsPreTransport
+			                                               ? 'convert(ExtraTime_min, s_f) + (EndsAtICStation ? convert(ModelParameters/Cycling_ParkingTime_IC_Station, s_f) : 0[s_f])'
+			                                               : 'const(convert(ExtraTime_min, s_f), .)';
+			attribute<s_f>         Duration_seconds_ext := impedance + ExtraTime_seconds;
+			attribute<ct>          Price                := = TimeInvariantTypes/IsOVfiets[TimeInvariantTypes_rel]
+			                                               ? 'const(rounded_convert(ModelParameters/OVFiets_RentalPrice, ct), .)'
+			                                               : 'rounded_convert(Duration_seconds_ext[min_f] * ModelParameters/' + (IsPreTransport ? 'PreTransport' : 'PostTransport') + '_' + Mode + '_Time_Costs, ct)';
+			attribute<impl/Modes>  Mode_rel             := const(TimeInvariantTypes/Mode_rel[TimeInvariantTypes_rel], .);
+		}
+	}
+
+
+	// Also the place and the (time, place) of every boarding and alighting event, as PT calculates them per chain: the chains of a part
+	// of an origin block (PublicTransport/PerPart/<part>/PT_InBlock) look them up here, instead of PT calculating them for all chains.
+	unit<uint64> uq_c_FromTime_Stop := unique_uint64(impl/All_Time_Stops/c_FromTime_Stop_rel), using = "impl"
+	{
+		attribute<impl/c_Time_Stops> c_FromTime_Stop_rel  := values;
+		attribute<Time>              From_Time_rel        := value(c_FromTime_Stop_rel / uint64(#Stops), Time);
+		attribute<Stops>             From_Stop_rel        := value(c_FromTime_Stop_rel % uint64(#Stops), Stops);
+		attribute<Places>            From_Place_rel       := Stops/Place_rel[From_Stop_rel];
+		attribute<c_Time_Places>     c_FromTime_Place_rel := combine_data(c_Time_Places, From_Time_rel, From_Place_rel);
+		attribute<string>            Label                := Stops/name[From_Stop_rel]+' @ '+Time/TemplatableText[From_Time_rel];
+		attribute<bool>              IsVBoarding          := /NetworkSetup/impl/IsVStop[From_Place_rel], Descr = "Does the event board at a stop where a pre-transport leg of the component ends (NetworkSetup/impl/IsVStop), so that the output can use its chains (PT_V)?";
+	}
+	unit<uint64> uq_c_ToTime_Stop := unique_uint64(impl/All_Time_Stops/c_ToTime_Stop_rel), using = "impl"
+	{
+		attribute<impl/c_Time_Stops> c_ToTime_Stop_rel  := values;
+		attribute<Time>              To_Time_rel        := value(c_ToTime_Stop_rel / uint64(#Stops), Time);
+		attribute<Stops>             To_Stop_rel        := value(c_ToTime_Stop_rel % uint64(#Stops), Stops);
+		attribute<Places>            To_Place_rel       := Stops/Place_rel[To_Stop_rel];
+		attribute<c_Time_Places>     c_ToTime_Place_rel := combine_data(c_Time_Places, To_Time_rel, To_Place_rel);
+		attribute<string>            Label              := Stops/name[To_Stop_rel]+' @ '+Time/TemplatableText[To_Time_rel];
+	}
+	
+	unit<uint64>      c_FromTS_ToTS            := combine_unit_uint64(uq_c_FromTime_Stop, uq_c_ToTime_Stop);
+	
+	#include<TrainPairs.dms>
+	#include<Transfers.dms>
+
+
+	container         ChainGeneration_PerBlock :=
+		for_each_ne(
+			impl/BlockDomain/name
+			, 'ChainGeneration_PerBlock_T('+string(id(impl/BlockDomain))+')'
+		), using = "impl", Descr = "The chain step: one ChainGeneration_PerBlock_T per stop block of BlockDomain.";
+		
+	Template ChainGeneration_PerBlock_T : Descr = "Template for the chains of one stop block: it joins rides and transfers into the allowed chains (Chain_Generation), keeps per (boarding event, destination stop) the Pareto-optimal ones and writes them to the cache of the block (Write)."
+	{
+		parameter<BlockDomain> BlockDomain_id;
+		///
+		container StartCalc0 {parameter<string> BlockDomain_name := BlockDomain/name[../BlockDomain_id], IntegrityCheck = "ModelParameters/Impl/PT_Chains_VStopBlocks || uint64(StopBlockSize) * uint64(ModelParameters/Advanced/NumberOfStopBlocks) >= uint64(#BlockSelections)";}
+		container StartCalc := PhaseContainer(StartCalc0, 'Start calculating '+string(StartCalc0/BlockDomain_name)+', with block size of '+string(BlockDomain/BlockSize[BlockDomain_id]));
+		
+		container Chain_Generation :=
+			for_each_ne(iif(impl/ToBeCalculated_Chains/right == '', '',  impl/ToBeCalculated_Chains/name) // skip the monodial chains as they are defined explicitly below
+			,  'ChainJoiner_T(
+					'+impl/ToBeCalculated_Chains/left+'/Result' //left unit
+					',OD_'+impl/ToBeCalculated_Chains/right+'/Result' //right unit
+					+ (ModelParameters/Impl/IsOD && strlen(impl/ToBeCalculated_Chains/name) == uint32(/Classifications/Chains/max_Chains) ? '_ToD' : '') + // for an OD pair the last ride of the longest chains goes only to the stops of the destination
+					',Transfers/'+impl/ToBeCalculated_Chains/transfer_name+'/Result' //transfer unit
+					','+Quote(impl/ToBeCalculated_Chains/Left)+ //left name str
+					','+Quote(impl/ToBeCalculated_Chains/Right)+ //right name str
+				')' 
+			)
+		{
+			container L
+			{
+				unit<uint32> result := select_with_attr_by_cond(OD_L/Result, BlockSelections/Block_rel[OD_L/Result/From_Stop_rel] == BlockDomain_id && OD_L/Result/From_Time_rel <= impl/LastBoardingMoment)
+				{
+					parameter<uint32> ModeFactor := OD_L/Result/ModeFactor;
+				}
+			}
+			container R
+			{
+				unit<uint32> result := select_with_attr_by_cond(OD_R/Result, BlockSelections/Block_rel[OD_R/Result/From_Stop_rel] == BlockDomain_id && OD_R/Result/From_Time_rel <= impl/LastBoardingMoment)
+				{
+					parameter<uint32> ModeFactor := OD_R/Result/ModeFactor;
+				}
+			}
+		}
+		
+		unit<uint64> Allowed_Chains := ='union_unit_uint64('+AsItemList('Chain_Generation/'+impl/Allowed_ChainsK/name+'/Result')+')', using = "impl"
+		{
+			attribute<Allowed_ChainsK> Allowed_ChainsK_rel := ='union_data(., '+asList('const('+string(id(Allowed_ChainsK))+'[Allowed_ChainsK], Chain_Generation/'+Allowed_ChainsK/name+'/Result)', ',')+')';
+			attribute<ct>      Price            := ='union_data(., '+AsItemList('Chain_Generation/'+Allowed_ChainsK/name+'/Result/Price')+')';
+			attribute<ct>      Price_augm       := ='union_data(., '+AsItemList('Chain_Generation/'+Allowed_ChainsK/name+'/Result/Price_augm')+')';
+			attribute<ct>      Price_S          := ='union_data(., '+AsItemList('Chain_Generation/'+Allowed_ChainsK/name+'/Result/Price_S')+')', Descr = "The part of Price that applies per ride: the trip surcharge of special trains (ICD/ICE), which 9292 leaves out of the price, and the fixed fares per ride.";
+			attribute<s>       Traveltime       := ='union_data(., '+AsItemList('Chain_Generation/'+Allowed_ChainsK/name+'/Result/Traveltime')+')';
+			attribute<uint32>  ModeCode         := ='union_data(., '+AsItemList('Chain_Generation/'+Allowed_ChainsK/name+'/Result/ModeCode')+')';
+			attribute<uq_c_FromTime_Stop> uq_c_FromTime_Stop_rel := ='union_data(., '+AsItemList('Chain_Generation/'+Allowed_ChainsK/name+'/Result/uq_c_FromTime_Stop_rel')+')';
+			attribute<uq_c_ToTime_Stop> uq_c_ToTime_Stop_rel := ='union_data(., '+AsItemList('Chain_Generation/'+Allowed_ChainsK/name+'/Result/uq_c_ToTime_Stop_rel')+')';
+			attribute<Stops>   From_Stop_rel    := ='union_data(., '+AsItemList('Chain_Generation/'+Allowed_ChainsK/name+'/Result/uq_c_FromTime_Stop_rel->From_Stop_rel')+')';
+			attribute<Stops>   To_Stop_rel      := ='union_data(., '+AsItemList('Chain_Generation/'+Allowed_ChainsK/name+'/Result/uq_c_ToTime_Stop_rel->To_Stop_rel')+')';
+			// To trace a chain back to its rides and transfers (only requested in the OD pair mode, OD_Chains).
+			attribute<uint32>  Chain_rel        := ='union_data(., '+AsItemList('id(Chain_Generation/'+Allowed_ChainsK/name+'/Result)')+')', Descr = "The row number of the chain in Chain_Generation/<Allowed_ChainsK_rel>/Result.";
+			attribute<bool>    EndsAtD          := /NetworkSetup/PublicTransport_Prep/OD_Stops/IsNStop[Stops/Place_rel[To_Stop_rel]], Descr = "Only in the OD pair mode: does the chain alight at a stop from which the destination can be reached (OD_Stops/IsNStop)?";
+
+			attribute<dam>     TravelDist_Bus   := ='union_data(., '+AsItemList('Chain_Generation/'+Allowed_ChainsK/name+'/Result/TravelDist_Bus')+')';
+			attribute<dam>     Traveldist_Metro := ='union_data(., '+AsItemList('Chain_Generation/'+Allowed_ChainsK/name+'/Result/Traveldist_Metro')+')';
+			attribute<dam>     Traveldist_Tram  := ='union_data(., '+AsItemList('Chain_Generation/'+Allowed_ChainsK/name+'/Result/Traveldist_Tram')+')';
+			attribute<dam>     Traveldist_Rail  := ='union_data(., '+AsItemList('Chain_Generation/'+Allowed_ChainsK/name+'/Result/Traveldist_Rail')+')';
+			attribute<dam>     Traveldist_Ferry := ='union_data(., '+AsItemList('Chain_Generation/'+Allowed_ChainsK/name+'/Result/Traveldist_Ferry')+')';
+			attribute<s>       TransferWalkTime := ='union_data(., '+AsItemList('Chain_Generation/'+Allowed_ChainsK/name+'/Result/TransferWalkTime')+')', Descr = "Walking at the transfers of the chain (ChainJoiner_T).";
+			attribute<s>       PTWaitTime       := ='union_data(., '+AsItemList('Chain_Generation/'+Allowed_ChainsK/name+'/Result/PTWaitTime')+')', Descr = "Waiting at the transfers of the chain and the extra time per boarding of its flex rides and trains with a trip surcharge (ChainJoiner_T).";
+
+			unit<uint64>       StarEvent2Stop   := combine_unit_uint64(uq_c_FromTime_Stop, Stops), Descr = "The key of a pair (boarding event, destination stop): uq_c_FromTime_Stop x Stops.";
+			attribute<StarEvent2Stop> OD_pair_key := combine_data(StarEvent2Stop, uq_c_FromTime_Stop_rel, To_Stop_rel);
+			unit<uint32>       OD_pair          := unique_uint32(OD_pair_key);
+			attribute<OD_pair> OD_pair_rel      := rlookup(OD_pair_key, OD_pair/values);
+			unit<uint8>        ParetoAttr       := Classifications/FinalParetoAttr;
+			// pareto_optimal_eps keeps per group the rows that no other row dominates, with a relative epsilon per criterion (Classifications/../EpsilonExpr; 0 = exact).
+			attribute<bool>    pareto_condition := ='pareto_optimal_eps(OD_pair_rel, ' + asList(ParetoAttr/ParetoArgs, ', ') + ')';
+		} 
+
+		container BlockResultContainer
+		: Descr = "Workaround for a deadlock (ObjectVision/GeoDMS#965)."
+		, URL = "https://github.com/ObjectVision/GeoDMS/issues/965"
+		{
+			unit<uint64> Result := ='select(Allowed_Chains/pareto_condition' + (ModelParameters/Impl/IsOD ? ' && Allowed_Chains/EndsAtD' : '') + ')' // for an OD pair only the chains to the stops of the destination
+			{
+				attribute<Allowed_Chains> Allowed_Chains_rel := collect_by_cond(., id(Allowed_Chains)), Descr = "The chain in Allowed_Chains, to trace it back to its rides and transfers (only requested in the OD pair mode, OD_Chains).";
+				attribute<ct>     Price            := =ModelParameters/Impl/PriceExportsAndIntegrityChecksNeeded ? 'collect_by_cond(., Allowed_Chains/Price)' : 'const(null_f, ., ct)';
+				attribute<ct>     Price_augm       := =ModelParameters/Impl/PriceExportsAndIntegrityChecksNeeded ? 'collect_by_cond(., Allowed_Chains/Price_augm)' : 'const(null_f, ., ct)';
+				attribute<ct>     Price_S          := =ModelParameters/Impl/PriceExportsAndIntegrityChecksNeeded ? 'collect_by_cond(., Allowed_Chains/Price_S)' : 'const(null_f, ., ct)';
+				attribute<s>      Traveltime       := collect_by_cond(., Allowed_Chains/Traveltime);
+				attribute<uint32> ModeCode         := collect_by_cond(., Allowed_Chains/ModeCode);
+
+				attribute<Allowed_ChainsK> Allowed_ChainsK_rel := collect_by_cond(., Allowed_Chains/Allowed_ChainsK_rel);
+				attribute<uq_c_FromTime_Stop> uq_c_FromTime_Stop_rel := collect_by_cond(., Allowed_Chains/uq_c_FromTime_Stop_rel);
+				attribute<uq_c_ToTime_Stop> uq_c_ToTime_Stop_rel := collect_by_cond(., Allowed_Chains/uq_c_ToTime_Stop_rel);
+				
+				attribute<dam>    TravelDist_Bus   := collect_by_cond(., Allowed_Chains/TravelDist_Bus);
+				attribute<dam>    Traveldist_Metro := collect_by_cond(., Allowed_Chains/Traveldist_Metro);
+				attribute<dam>    Traveldist_Tram  := collect_by_cond(., Allowed_Chains/Traveldist_Tram);
+				attribute<dam>    Traveldist_Rail  := collect_by_cond(., Allowed_Chains/Traveldist_Rail);
+				attribute<dam>    Traveldist_Ferry := collect_by_cond(., Allowed_Chains/Traveldist_Ferry);
+				attribute<s>      TransferWalkTime := collect_by_cond(., Allowed_Chains/TransferWalkTime);
+				attribute<s>      PTWaitTime       := collect_by_cond(., Allowed_Chains/PTWaitTime);
+			}
+		}
+	 	container Fence := PhaseContainer(BlockResultContainer, 'Calculated: '+string(StartCalc/BlockDomain_name));
+		// Each block writes its chains to a parquet file of its own (StorageBlockDir_Str/<n>of<N>.parquet, zstd), so that the results do not
+		// stay in memory until the end and an interrupted chain step can resume at the first missing block (batch/WriteChainBlocks.ps1,
+		// PT_Chains_Blocks/ToDo). The prices (Ct), the times (s: the travel time, and the walking and waiting at transfers) and the
+		// distances (dam) are uint16 in the model but are written as uint32, because GDAL would write a uint16 as int16, which ends at 32767;
+		// compressed, the file is as large. The reader (PT_Chains_Blocks/PerBlock/<block>/Read) reads them back as uint16.
+		parameter<string> GDAL_LayerCreationOptions := 'COMPRESSION=ZSTD';
+		container Parquet
+		: StorageName = "=/NetworkSetup/PublicTransport_Prep/StorageBlockDir_Str + '/' + BlockDomain/CacheName[BlockDomain_id] + '.parquet'"
+		, StorageType = "gdalwrite.vect"
+		{
+			unit<uint64> Chains := Fence/Result, ExplicitSuppliers = "/NetworkSetup/PublicTransport_Prep/PT_Chains_Sig/ForWriting"
+			{
+				attribute<uint32> ModeCode         := Fence/Result/ModeCode;
+				attribute<uint32> Price            := uint32(Fence/Result/Price);
+				attribute<uint32> Price_augm       := uint32(Fence/Result/Price_augm);
+				attribute<uint32> Price_S          := uint32(Fence/Result/Price_S);
+				attribute<uint32> Traveltime       := uint32(Fence/Result/Traveltime);
+				attribute<uint32> TravelDist_Bus   := uint32(Fence/Result/TravelDist_Bus);
+				attribute<uint32> Traveldist_Metro := uint32(Fence/Result/Traveldist_Metro);
+				attribute<uint32> Traveldist_Tram  := uint32(Fence/Result/Traveldist_Tram);
+				attribute<uint32> Traveldist_Rail  := uint32(Fence/Result/Traveldist_Rail);
+				attribute<uint32> Traveldist_Ferry := uint32(Fence/Result/Traveldist_Ferry);
+				attribute<uint32> TransferWalkTime := uint32(Fence/Result/TransferWalkTime);
+				attribute<uint32> PTWaitTime       := uint32(Fence/Result/PTWaitTime);
+				attribute<uq_c_FromTime_Stop> uq_c_FromTime_Stop_rel := Fence/Result/uq_c_FromTime_Stop_rel;
+				attribute<uq_c_ToTime_Stop> uq_c_ToTime_Stop_rel := Fence/Result/uq_c_ToTime_Stop_rel;
+			}
+		}
+		// Write comes after Parquet/Chains, when GDAL has closed the parquet and written its footer, and then writes <n>of<N>.done: a block
+		// counts as written only with that file (PT_Chains_Blocks/PerBlock/<block>/IsWritten), so that a parquet that an interrupted chain
+		// step left incomplete is made again.
+		parameter<string> Write := 'Ready', ExplicitSuppliers = "Parquet/Chains"
+		,	StorageName = "=/NetworkSetup/PublicTransport_Prep/StorageBlockDir_Str + '/' + BlockDomain/CacheName[BlockDomain_id] + '.done'", StorageType = "str"
+		,	Descr = "Writes the chains of this block (Parquet/Chains) and then <n>of<N>.done, the mark that the parquet is complete; the chain step requests it per block.";
+	}
+	
+	container ChainGeneration_Single
+	:	Descr = "The chains of all stop blocks in one cache, the variant of ModelParameters/Advanced/PT_Chains_PerBlock FALSE: Calc unites the blocks, Write writes the cache, Read reads it."
+	{
+		// The tracing attributes Block_rel and result_rel are OUTSIDE the cache: the MMD writer refuses every item with DisableStorage under
+		// its holder (ObjectVision/GeoDMS#1245), because everything under the holder belongs to the cache. Calc is the calculating side with
+		// those two added; Write holds the name and the StorageName and writes only the result columns.
+		unit<uint64> Calc := ='union_unit_uint64('+AsItemList('ChainGeneration_PerBlock/'+impl/BlockDomain/name+'/Fence/Result')+')'
+		, Descr = "The calculating side of the united chain results of all blocks (not stored)."
+		, using = "impl"
+		{
+			// for tracing back resulting values
+			attribute<impl/BlockDomain> Block_rel := ='union_data(.,'+AsItemList('const('+String(Id(BlockDomain))+'[impl/BlockDomain], ChainGeneration_PerBlock/'+BlockDomain/name+'/Fence/Result)')+')';
+			attribute<uint64> result_rel       := ='union_data(.,'+AsItemList('ID(ChainGeneration_PerBlock/'+BlockDomain/name+'/Fence/Result)')+')';
+			attribute<uint32> ModeCode         := ='union_data(.,'+AsItemList('ChainGeneration_PerBlock/'+BlockDomain/name+'/Fence/Result/ModeCode')+')';
+			attribute<Ct>     Price            := ='union_data(.,'+AsItemList('ChainGeneration_PerBlock/'+BlockDomain/name+'/Fence/Result/Price')+')';
+			attribute<Ct>     Price_augm       := ='union_data(.,'+AsItemList('ChainGeneration_PerBlock/'+BlockDomain/name+'/Fence/Result/Price_augm')+')';
+			attribute<Ct>     Price_S          := ='union_data(.,'+AsItemList('ChainGeneration_PerBlock/'+BlockDomain/name+'/Fence/Result/Price_S')+')';
+			attribute<s>      Traveltime       := ='union_data(.,'+AsItemList('ChainGeneration_PerBlock/'+BlockDomain/name+'/Fence/Result/Traveltime')+')';
+			attribute<dam>    TravelDist_Bus   := ='union_data(.,'+AsItemList('ChainGeneration_PerBlock/'+BlockDomain/name+'/Fence/Result/TravelDist_Bus')+')';
+			attribute<dam>    Traveldist_Metro := ='union_data(.,'+AsItemList('ChainGeneration_PerBlock/'+BlockDomain/name+'/Fence/Result/Traveldist_Metro')+')';
+			attribute<dam>    Traveldist_Tram  := ='union_data(.,'+AsItemList('ChainGeneration_PerBlock/'+BlockDomain/name+'/Fence/Result/Traveldist_Tram')+')';
+			attribute<dam>    Traveldist_Rail  := ='union_data(.,'+AsItemList('ChainGeneration_PerBlock/'+BlockDomain/name+'/Fence/Result/Traveldist_Rail')+')';
+			attribute<dam>    Traveldist_Ferry := ='union_data(.,'+AsItemList('ChainGeneration_PerBlock/'+BlockDomain/name+'/Fence/Result/Traveldist_Ferry')+')';
+			attribute<s>      TransferWalkTime := ='union_data(.,'+AsItemList('ChainGeneration_PerBlock/'+BlockDomain/name+'/Fence/Result/TransferWalkTime')+')';
+			attribute<s>      PTWaitTime       := ='union_data(.,'+AsItemList('ChainGeneration_PerBlock/'+BlockDomain/name+'/Fence/Result/PTWaitTime')+')';
+		
+			attribute<uq_c_FromTime_Stop> uq_c_FromTime_Stop_rel := ='union_data(.,'+AsItemList('ChainGeneration_PerBlock/'+BlockDomain/name+'/Fence/Result/uq_c_FromTime_Stop_rel')+')';
+			attribute<uq_c_ToTime_Stop> uq_c_ToTime_Stop_rel := ='union_data(.,'+AsItemList('ChainGeneration_PerBlock/'+BlockDomain/name+'/Fence/Result/uq_c_ToTime_Stop_rel')+')';
+		} 
+
+		unit<uint64> Write := Calc
+		, StorageName = "=StorageName_Str"
+		, ExplicitSuppliers = "/NetworkSetup/PublicTransport_Prep/PT_Chains_Sig/ForWriting"
+		, Descr = "Writes the united chain results of all blocks to the one chain cache (StorageName_Str)."
+		, using = "impl"
+		{
+			attribute<uint32> ModeCode         := Calc/ModeCode;
+			attribute<Ct>     Price            := Calc/Price;
+			attribute<Ct>     Price_augm       := Calc/Price_augm;
+			attribute<Ct>     Price_S          := Calc/Price_S;
+			attribute<s>      Traveltime       := Calc/Traveltime;
+			attribute<dam>    TravelDist_Bus   := Calc/TravelDist_Bus;
+			attribute<dam>    Traveldist_Metro := Calc/Traveldist_Metro;
+			attribute<dam>    Traveldist_Tram  := Calc/Traveldist_Tram;
+			attribute<dam>    Traveldist_Rail  := Calc/Traveldist_Rail;
+			attribute<dam>    Traveldist_Ferry := Calc/Traveldist_Ferry;
+			attribute<s>      TransferWalkTime := Calc/TransferWalkTime;
+			attribute<s>      PTWaitTime       := Calc/PTWaitTime;
+			attribute<uq_c_FromTime_Stop> uq_c_FromTime_Stop_rel := Calc/uq_c_FromTime_Stop_rel;
+			attribute<uq_c_ToTime_Stop> uq_c_ToTime_Stop_rel := Calc/uq_c_ToTime_Stop_rel;
+		}
+
+		// A read-only MMD reader may not declare anything itself (ObjectVision/GeoDMS#1245): the dictionary of the cache determines the
+		// columns. Read is the bare reader; PT passes the columns on and holds the derived relations.
+		unit<uint64> Read
+		: StorageName = "=PT_Chains_Sig/ForReading"
+		, StorageReadOnly = "true"
+		, Descr = "Bare reader of the chain cache, declaring nothing; fails when the signature is missing or differs (PT_Chains_Sig/CheckGate)."
+		;
+	}
+	
+	// The chain cache per block (ModelParameters/Advanced/PT_Chains_PerBlock): a reader per block, the blocks that are still missing
+	// (without <n>of<N>.done, see ChainGeneration_PerBlock_T/Write, or for an OD pair without the parts of their chains) and the list of
+	// their writers for batch/WriteChainBlocks.ps1.
+	container PT_Chains_Blocks
+	{
+		Template ReadBlock_T
+		{
+			parameter<string> BlockName;
+			parameter<string> CacheName;
+			///
+			unit<uint32> Read : StorageName = "=/NetworkSetup/PublicTransport_Prep/PT_Chains_Sig/ForReading + '/' + CacheName + '.parquet'", StorageType = "gdal.vect", StorageReadOnly = "true"
+			,	Descr = "Reads the parquet of the block (ChainGeneration_PerBlock/<block>/Parquet); fails when the signature of the folder is missing or differs (PT_Chains_Sig/CheckGate)."
+			{
+				attribute<uint32> ModeCode;
+				attribute<ct>     Price;
+				attribute<ct>     Price_augm;
+				attribute<ct>     Price_S;
+				attribute<s>      Traveltime;
+				attribute<dam>    TravelDist_Bus;
+				attribute<dam>    Traveldist_Metro;
+				attribute<dam>    Traveldist_Tram;
+				attribute<dam>    Traveldist_Rail;
+				attribute<dam>    Traveldist_Ferry;
+				attribute<s>      TransferWalkTime;
+				attribute<s>      PTWaitTime;
+				attribute</NetworkSetup/PublicTransport_Prep/uq_c_FromTime_Stop> uq_c_FromTime_Stop_rel;
+				attribute</NetworkSetup/PublicTransport_Prep/uq_c_ToTime_Stop> uq_c_ToTime_Stop_rel;
+			}
+			parameter<bool> IsWritten          := ExistingFile('', /NetworkSetup/PublicTransport_Prep/StorageBlockDir_Str + '/' + CacheName + '.done') != ''
+			                                      && (!ModelParameters/Impl/IsOD || ExistingFile('', /NetworkSetup/PublicTransport_Prep/StorageBlockDir_Str + '/' + CacheName + '_onderdelen.mmd/0Dictionary.dms') != '')
+			, Descr = "Is the cache of the block complete: <n>of<N>.done, and for an OD pair also the dictionary of the parts of its chains (OD_Chains/PerBlock/<block>/Write_ChainParts), which GeoDMS writes last?";
+
+			// The chains of this stop block that the output can use (for PT_V): those that board at a stop where a pre-transport leg of the
+			// component ends, with the columns the departure moments read.
+			attribute<bool> IsVBoarding (Read) := /NetworkSetup/PublicTransport_Prep/uq_c_FromTime_Stop/IsVBoarding[Read/uq_c_FromTime_Stop_rel];
+			unit<uint32> VBoarding := select(IsVBoarding)
+			{
+				attribute<uint32> ModeCode         := collect_by_cond(., ../IsVBoarding, ../Read/ModeCode);
+				attribute<ct>     Price            := collect_by_cond(., ../IsVBoarding, ../Read/Price);
+				attribute<ct>     Price_augm       := collect_by_cond(., ../IsVBoarding, ../Read/Price_augm);
+				attribute<s>      Traveltime       := collect_by_cond(., ../IsVBoarding, ../Read/Traveltime);
+				attribute<dam>    TravelDist_Bus   := collect_by_cond(., ../IsVBoarding, ../Read/TravelDist_Bus);
+				attribute<dam>    Traveldist_Metro := collect_by_cond(., ../IsVBoarding, ../Read/Traveldist_Metro);
+				attribute<dam>    Traveldist_Tram  := collect_by_cond(., ../IsVBoarding, ../Read/Traveldist_Tram);
+				attribute<dam>    Traveldist_Rail  := collect_by_cond(., ../IsVBoarding, ../Read/Traveldist_Rail);
+				attribute<dam>    Traveldist_Ferry := collect_by_cond(., ../IsVBoarding, ../Read/Traveldist_Ferry);
+				attribute<s>      TransferWalkTime := collect_by_cond(., ../IsVBoarding, ../Read/TransferWalkTime);
+				attribute<s>      PTWaitTime       := collect_by_cond(., ../IsVBoarding, ../Read/PTWaitTime);
+				attribute</NetworkSetup/PublicTransport_Prep/uq_c_FromTime_Stop> uq_c_FromTime_Stop_rel := collect_by_cond(., ../IsVBoarding, ../Read/uq_c_FromTime_Stop_rel);
+				attribute</NetworkSetup/PublicTransport_Prep/uq_c_ToTime_Stop> uq_c_ToTime_Stop_rel := collect_by_cond(., ../IsVBoarding, ../Read/uq_c_ToTime_Stop_rel);
+				attribute<uint64> ChainRow         := collect_by_cond(., ../IsVBoarding, uint64(id(../Read))), Descr = "The row number of the chain in the cache of the block, like OD_Chains/Read_ChainParts/Keten (only requested in the OD pair mode).";
+			}
+		}
+		container         PerBlock                     := for_each_ne(impl/BlockDomain/name, 'ReadBlock_T(' + quote(impl/BlockDomain/name) + ', ' + quote(impl/BlockDomain/CacheName) + ')');
+
+		attribute<bool>   IsWritten (impl/BlockDomain) := ='union_data(impl/BlockDomain, ' + AsItemList('PerBlock/' + impl/BlockDomain/name + '/IsWritten') + ')';
+		parameter<uint32> NrBlocks                     := #impl/BlockDomain;
+		parameter<uint32> NrWritten                    := sum(uint32(IsWritten));
+		unit<uint32> ToDo := select_with_attr_by_cond(impl/BlockDomain, NOT(IsWritten))
+		{
+			attribute<string> Item := (ModelParameters/Impl/IsOD ? '/NetworkSetup/PublicTransport_Prep/OD_Chains/PerBlock/' : '/NetworkSetup/PublicTransport_Prep/ChainGeneration_PerBlock/') + name + '/Write', Descr = "The writer of the block; for an OD pair OD_Chains/PerBlock/<block>/Write, which also writes the parts of the chains of the block in the same request.";
+		}
+		parameter<bool>   Single_IsWritten             := /NetworkSetup/PublicTransport_Prep/PT_Chains_Sig/IsChecked && ExistingFile('', expand(., /NetworkSetup/PublicTransport_Prep/StorageName_Str + '/0Dictionary.dms')) != ''
+		, Descr = "Is the one chain cache (PT_Chains_PerBlock FALSE) there with the current signature? GeoDMS writes the dictionary of the mmd last, so an interrupted cache counts as missing.";
+		parameter<string> ToDo_List                    := (ModelParameters/Advanced/PT_Chains_PerBlock || ModelParameters/Impl/IsOD)
+		                                                  ? AsList(ToDo/Item, '\n')
+		                                                  : (Single_IsWritten ? '' : '/NetworkSetup/PublicTransport_Prep/ChainGeneration_Single/Write')
+		, StorageName = "%LocalDataProjDir%/batch_log/chain_blocks_todo.txt", StorageType = "str"
+		, ExplicitSuppliers = "='/NetworkSetup/PublicTransport_Prep/PT_Chains_Sig/ForWriting' + (ModelParameters/Impl/PT_Chains_VStopBlocks ? ';/NetworkSetup/PublicTransport_Prep/Write_PrePostTransport' : '')"
+		, Descr = "The writers of the chain cache that are still missing, one per line, for batch/WriteChainBlocks.ps1: those of the blocks without a cache, or with PT_Chains_PerBlock FALSE that of the one cache; before anything is calculated, it writes or checks the signature (PT_Chains_Sig/ForWriting). For an OD pair and with PT_Chains_OriginStopsOnly it first writes the caches of the pre- and post-transport (Write_PrePostTransport), from which the list and every block take the stops of the origins (and for an OD pair of the destination), so that they are calculated once.";
+	}
+
+
+	// PT reads the chains from the cache per block (PT_Chains_PerBlock) or from the one cache (ChainGeneration_Single/Read).
+	unit<uint64> PT := = ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_unit_uint64(' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/Read') + ')' : 'ChainGeneration_Single/Read'
+	, using = "impl", Descr = "All chains from the chain cache, with their relations to boarding and alighting times, stops and places."
+	{ 
+		attribute<uint32>        ModeCode             := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/Read/ModeCode') + ')' : 'ChainGeneration_Single/Read/ModeCode';
+		attribute<ct>            Price                := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/Read/Price') + ')' : 'ChainGeneration_Single/Read/Price';
+		attribute<ct>            Price_augm           := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/Read/Price_augm') + ')' : 'ChainGeneration_Single/Read/Price_augm';
+		attribute<ct>            Price_S              := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/Read/Price_S') + ')' : 'ChainGeneration_Single/Read/Price_S';
+		attribute<s>             Traveltime           := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/Read/Traveltime') + ')' : 'ChainGeneration_Single/Read/Traveltime';
+		attribute<dam>           TravelDist_Bus       := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/Read/TravelDist_Bus') + ')' : 'ChainGeneration_Single/Read/TravelDist_Bus';
+		attribute<dam>           Traveldist_Metro     := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/Read/Traveldist_Metro') + ')' : 'ChainGeneration_Single/Read/Traveldist_Metro';
+		attribute<dam>           Traveldist_Tram      := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/Read/Traveldist_Tram') + ')' : 'ChainGeneration_Single/Read/Traveldist_Tram';
+		attribute<dam>           Traveldist_Rail      := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/Read/Traveldist_Rail') + ')' : 'ChainGeneration_Single/Read/Traveldist_Rail';
+		attribute<dam>           Traveldist_Ferry     := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/Read/Traveldist_Ferry') + ')' : 'ChainGeneration_Single/Read/Traveldist_Ferry';
+		attribute<s>             TransferWalkTime     := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/Read/TransferWalkTime') + ')' : 'ChainGeneration_Single/Read/TransferWalkTime';
+		attribute<s>             PTWaitTime           := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/Read/PTWaitTime') + ')' : 'ChainGeneration_Single/Read/PTWaitTime';
+		attribute<uq_c_FromTime_Stop> uq_c_FromTime_Stop_rel := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/Read/uq_c_FromTime_Stop_rel') + ')' : 'ChainGeneration_Single/Read/uq_c_FromTime_Stop_rel';
+		attribute<uq_c_ToTime_Stop> uq_c_ToTime_Stop_rel := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/Read/uq_c_ToTime_Stop_rel') + ')' : 'ChainGeneration_Single/Read/uq_c_ToTime_Stop_rel';
+
+	
+	
+		
+		attribute<c_Time_Stops>  c_FromTime_Stop_rel  := uq_c_FromTime_Stop_rel->values;
+		attribute<c_Time_Stops>  c_ToTime_Stop_rel    := uq_c_ToTime_Stop_rel  ->values;
+		
+		attribute<Time>          From_Time_rel        := value(c_FromTime_Stop_rel / uint64(#Stops), Time);
+		attribute<Stops>         From_Stop_rel        := value(c_FromTime_Stop_rel % uint64(#Stops), Stops);
+		attribute<Time>          To_Time_rel          := value(c_ToTime_Stop_rel / uint64(#Stops), Time);
+		attribute<Stops>         To_Stop_rel          := value(c_ToTime_Stop_rel % uint64(#Stops), Stops);
+	
+		attribute<Stops/c_Stop_Stop> c_Stop_Stop_rel := combine_data(Stops/c_Stop_Stop, From_Stop_rel, To_Stop_rel);
+		attribute<Places>        From_Place_rel       := Stops/Place_rel[From_Stop_rel];
+		attribute<Places>        To_Place_rel         := Stops/Place_rel[To_Stop_rel];
+		attribute<c_Time_Places> c_FromTime_Place_rel := combine_data(c_Time_Places, From_Time_rel, From_Place_rel);
+		attribute<c_Time_Places> c_ToTime_Place_rel   := combine_data(c_Time_Places, To_Time_rel, To_Place_rel);
+	}
+
+	// The chains the output can use: those that board at a stop where a pre-transport leg of the component ends (NetworkSetup/impl/IsVStop),
+	// with only the columns the departure moments read, from the cache per stop block (PT_Chains_Blocks/PerBlock/<block>/VBoarding). Each
+	// part of an origin block picks from these the chains of its own pre-transport (PublicTransport/PerPart/<part>/PT_InBlock), and each
+	// departure moment picks its window from those (PerDepartureMoment_T/Within_VW_Window), so that not all chains with their derived
+	// relations are held in memory. A chain is in the cache of the stop block of its boarding stop, so the stop blocks do not overlap.
+	attribute<bool>   IsVBoarding_PT      (PT) := uq_c_FromTime_Stop/IsVBoarding[PT/uq_c_FromTime_Stop_rel], Descr = "Does the chain board where a pre-transport leg of the component ends? Used only with the one cache (PT_Chains_PerBlock FALSE) to select PT_V.";
+	unit<uint64> PT_V := = ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_unit_uint64(' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/VBoarding') + ')' : 'select(IsVBoarding_PT)'
+	, using = "impl"
+	{
+		attribute<uint32> ModeCode         := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/VBoarding/ModeCode') + ')' : 'collect_by_cond(., IsVBoarding_PT, PT/ModeCode)';
+		attribute<ct>     Price            := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/VBoarding/Price') + ')' : 'collect_by_cond(., IsVBoarding_PT, PT/Price)';
+		attribute<ct>     Price_augm       := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/VBoarding/Price_augm') + ')' : 'collect_by_cond(., IsVBoarding_PT, PT/Price_augm)';
+		attribute<s>      Traveltime       := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/VBoarding/Traveltime') + ')' : 'collect_by_cond(., IsVBoarding_PT, PT/Traveltime)';
+		attribute<dam>    TravelDist_Bus   := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/VBoarding/TravelDist_Bus') + ')' : 'collect_by_cond(., IsVBoarding_PT, PT/TravelDist_Bus)';
+		attribute<dam>    Traveldist_Metro := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/VBoarding/Traveldist_Metro') + ')' : 'collect_by_cond(., IsVBoarding_PT, PT/Traveldist_Metro)';
+		attribute<dam>    Traveldist_Tram  := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/VBoarding/Traveldist_Tram') + ')' : 'collect_by_cond(., IsVBoarding_PT, PT/Traveldist_Tram)';
+		attribute<dam>    Traveldist_Rail  := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/VBoarding/Traveldist_Rail') + ')' : 'collect_by_cond(., IsVBoarding_PT, PT/Traveldist_Rail)';
+		attribute<dam>    Traveldist_Ferry := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/VBoarding/Traveldist_Ferry') + ')' : 'collect_by_cond(., IsVBoarding_PT, PT/Traveldist_Ferry)';
+		attribute<s>      TransferWalkTime := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/VBoarding/TransferWalkTime') + ')' : 'collect_by_cond(., IsVBoarding_PT, PT/TransferWalkTime)';
+		attribute<s>      PTWaitTime       := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/VBoarding/PTWaitTime') + ')' : 'collect_by_cond(., IsVBoarding_PT, PT/PTWaitTime)';
+		attribute<uq_c_FromTime_Stop> uq_c_FromTime_Stop_rel := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/VBoarding/uq_c_FromTime_Stop_rel') + ')' : 'collect_by_cond(., IsVBoarding_PT, PT/uq_c_FromTime_Stop_rel)';
+		attribute<uq_c_ToTime_Stop> uq_c_ToTime_Stop_rel := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/VBoarding/uq_c_ToTime_Stop_rel') + ')' : 'collect_by_cond(., IsVBoarding_PT, PT/uq_c_ToTime_Stop_rel)';
+		attribute<uint64> ChainRow         := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/VBoarding/ChainRow') + ')' : 'collect_by_cond(., IsVBoarding_PT, id(PT))', Descr = "The row number of the chain in the cache of its block (only requested in the OD pair mode, with StopBlock: OD_Chains/Read_ChainParts/Keten).";
+		attribute<uint32> StopBlock        := =ModelParameters/Advanced/PT_Chains_PerBlock ? 'union_data(., ' + AsItemList('const(' + string(id(impl/BlockDomain)) + ', PT_Chains_Blocks/PerBlock/' + impl/BlockDomain/name + '/VBoarding, uint32)') + ')' : 'const(0, ., uint32)', Descr = "The number of the stop block of the chain in impl/BlockDomain (only requested in the OD pair mode, with ChainRow: OD_Chains/Read_ChainParts/StopBlock).";
+	}
+
+	// The signature of the chain cache: all parameters the chains depend on. It stands as a hash in the name (StorageBase_Str)
+	// and in full in signature.txt in the folder of the cache. It takes the window from the departure moments of the part
+	// of the day and the criteria from MinimiseCriteria (Impl/PartOfDay_Moments, Classifications/ComponentParetoAttr), which in a run of a public
+	// transport component equal those of the run, so that a merge or a direct trip computes the same signature for the output of a public
+	// transport component (NetworkSetup/GenerateOutput/CompOutput_T).
+	parameter<string> PT_Chains_Window         := Time/TemplatableTextShrt[impl/FirstDepartureMoment] + '-' + Time/TemplatableTextShrt[impl/LastArrivalMoment]
+	, Descr = "The time window of the chains, for example 07h00m-09h29m: from the first departure moment to the last arrival.";
+	parameter<string> PT_Chains_Signature      :=
+		'PT_Chains_'+Time/TemplatableTextShrt[/ModelParameters/Impl/PartOfDay_FirstDepartureMoment]+
+		'_to_'+Time/TemplatableTextShrt[/ModelParameters/Impl/PartOfDay_LastArrivalMoment]+
+		'_'+/ModelParameters/Impl/Analysis_date+
+		(/ModelParameters/Impl/GTFS_file_date == /ModelParameters/Impl/Analysis_date ? '' : '_gtfs'+/ModelParameters/Impl/GTFS_file_date)+
+		'_min-'+asList(Classifications/ComponentParetoAttr/FileNameElement, '_')+
+		'_maxtransf-'+string(ModelParameters/Max_transfers)+
+		'_MaxOV-' + string(ModelParameters/MaxPTTime) + 'min'+
+		// The pareto option of the rides changes the content of this file, so it must be in the signature: otherwise a
+		// Pareto run silently overwrites the scalar result it must be compared with.
+		(ModelParameters/Advanced/ParetoLegs_R ? '_paretoR' : '')+
+		ModelParameters/Impl/ChainPareto_FileTag+ // '_chainrel1pct': the relative epsilon on the travel time in the chain joining (ObjectVision/GeoDMS#1282), empty when it is off
+		(ModelParameters/Advanced/ParetoLegs_L ? '_paretoL' : '')+
+		// Flex transport: '_noflex', or '_flex<i>i<w>w<c>ct' with the flex parameters; empty when all three are 0.
+		ModelParameters/Impl/Flex_FileTag+
+		ModelParameters/Impl/FlexDef_SigTag+
+		// NS International and trip surcharge: empty with the default, else '_' with I, R or w<min>.
+		ModelParameters/Impl/TripSurcharge_FileTag+
+		// Fare, transfer and stop parameters: without this tag a changed parameter would silently read back the old chains.
+		ModelParameters/Impl/PT_Chains_ParamTag+
+		PT_Chains_ODTag+
+		PT_Chains_OriginsTag+
+		ModelParameters/Impl/PT_Chains_Revision;
+	parameter<string> PT_Chains_ODTag          := ModelParameters/Impl/IsOD ? '_od' + ModelParameters/Impl/OD_Tag + OD_Stops/TypeTag + string(ModelParameters/MaxWalkingTime_Stops2Dest) + '-' + string(ModelParameters/MaxCyclingTime_Stops2Dest) + ModelParameters/Impl/OrgDest_Tag : ''
+	, Descr = "The part of PT_Chains_Signature of an OD pair: the chains from the stops of the origin to those of the destination, with the maximum times of the post-transport; empty for the whole model.";
+	// Indirect, so that a run with all stops does not calculate the legs for its signature.
+	parameter<string> PT_Chains_OriginsTag     := = ModelParameters/Impl/PT_Chains_OriginStops ? 'PT_Chains_OriginsTag_Calc' : quote('')
+	, Descr = "The part of PT_Chains_Signature with PT_Chains_OriginStopsOnly: the chains from the stops that the origins reach, which the legs of both base sets determine and not the components, so that every variant shares the cache; empty for all stops.";
+	parameter<string> PT_Chains_OriginsTag_Calc := '_origins-' + PrePostTransport/Org2Stops_Walking/Hash/Hex + '-' + PrePostTransport/Org2Stops_Cycling/Hash/Hex
+	, Descr = "The hashes of the signatures of the walking and the cycling legs from the origins to the stops (PrePostTransport/<base set>/Hash), which name the origins, the networks and the maximum times.";
+	container         PT_Chains_Hash           := /Templates/StringHash_T(PT_Chains_Signature);
+	parameter<string> StorageBase_Str          := /ModelParameters/Impl/IntermediateResultsDir + '/PT_Chains_' + /ModelParameters/Impl/Analysis_date + '_' + PT_Chains_Window + '_' + PT_Chains_Hash/Hex
+	, Descr = "Name of the chain cache without extension: the date and time window readable and the rest as a hash of PT_Chains_Signature, for example PT_Chains_20261006_07h00m-09h29m_11a52bac.";
+	parameter<string> StorageName_Str          := StorageBase_Str + '.mmd', Descr = "The one chain cache of ChainGeneration_Single/Write (PT_Chains_PerBlock FALSE).";
+	parameter<string> StorageBlockDir_Str      := StorageBase_Str
+	, Descr = "Folder of the chain cache per block: the name of the one cache without .mmd, holding <n>of<N>.parquet per block.";
+	container         PT_Chains_Sig            := /Templates/Signature_T(
+	                                                ModelParameters/Advanced/PT_Chains_PerBlock ? StorageBlockDir_Str : StorageName_Str
+	                                              , (ModelParameters/Advanced/PT_Chains_PerBlock ? StorageBlockDir_Str : StorageName_Str) + '/signature.txt'
+	                                              , PT_Chains_Signature
+	                                              , ModelParameters/Advanced/PT_Chains_PerBlock ? max(strlen('/' + impl/BlockDomain/CacheName + (ModelParameters/Impl/IsOD ? '_onderdelen.mmd/0Dictionary.dms' : '.parquet'))) : strlen('/uq_c_FromTime_Stop_rel')
+	                                              )
+	, Descr = "The signature in the folder of the chain cache (signature.txt): ChainGeneration_PerBlock/<block>/Parquet/Chains, ChainGeneration_Single/Write and PT_Chains_Blocks/ToDo_List write it and check the longest path (the parquet of a block, or in the one cache uq_c_FromTime_Stop_rel as the longest attribute name); ChainGeneration_Single/Read and PT_Chains_Blocks/PerBlock/<block>/Read check it.";
+		
+	#include<OD_Chains.dms>
+	#include<ChainJoiner_T.dms>
+	#include<CreateTransfers_T.dms>
+	#include<Get_Windowed_Agency_Set_T.dms>
+}

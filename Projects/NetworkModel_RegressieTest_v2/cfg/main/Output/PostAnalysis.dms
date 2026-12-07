@@ -1,0 +1,316 @@
+container PostAnalysis : using = "units;Geography;modelparameters;classifications;sourcedata", Descr = "Analyses beside the model run: the network-based UAI for RSopen and travel times and distances to public transport stops for the RuimteScanner."
+{
+	#include<UAI.dms>
+
+	container StopAnalysis_RuimteScanner : Descr = "Travel time and distance from every 100 m cell to the nearest public transport stop per mode and class of trips per day, over the OSM networks for walking, cycling and car, as tifs for the RuimteScanner."
+	{
+		parameter<m>      Distance_StopClustering := 100[m], Descr = "Stops of the same mode within this distance of a stop, in the same province, count in its cluster for the number of trips per day.";
+		parameter<RegioIndelingen/Provincie> Province_Outside := value(#RegioIndelingen/Provincie, RegioIndelingen/Provincie), Descr = "The province number of a stop outside all provinces: one beyond the last province, so that those stops cluster among themselves.";
+		parameter<uint32> MaxClusterTripsPerDay   := 20000, Descr = "Upper bound of the highest class of trips per day of a stop cluster (DepartureMoments_3K); it must be above the busiest cluster.";
+		parameter<min_f>  MaxSearchTime           := 60[min_f], Descr = "Search limit of the travel time from the stops; it also sets the search limit of the distance through the speed of the network.";
+		
+		parameter<string> domain_str              := '100m';
+		unit<spoint>      grid_domain             := ='rdc_'+domain_str;
+		
+		unit<uint8>       Modes                   := GTFS_Modes/Selection;
+
+		attribute<Modes>  Mode_perstop (Infrastructure/GTFS/RelevantSelection/StopTimes) := Infrastructure/GTFS/RelevantSelection/StopTimes/Mode_perstop;
+
+		unit<uint32> Stops_total := Infrastructure/GTFS/RelevantSelection/Stops
+		, FreeData = "false"
+		{
+			attribute<rdc>    geometry                    := Infrastructure/GTFS/RelevantSelection/Stops/geometry;
+			attribute<string> ModeName                    := Modes/name[Mode_rel];
+
+			attribute<uint32> Cluster_NrTripsPerDay       := Cluster_NrTripsPerDay_Tram + Cluster_NrTripsPerDay_Metro + Cluster_NrTripsPerDay_Rail + Cluster_NrTripsPerDay_Bus + Cluster_NrTripsPerDay_Ferry;
+			attribute<uint32> Cluster_CountStops          := Cluster_Count_Tram + Cluster_Count_Metro + Cluster_Count_Rail + Cluster_Count_Bus + Cluster_Count_Ferry;
+			
+			attribute<uint32> Cluster_NrTripsPerDay_Tram  := MakeDefined(rjoin(geometry, Stop_per_mode/Tram/Per_mode_subset/geometry, Stop_per_mode/Tram/Per_mode_subset/Cluster_NrTripsPerDay),0);
+			attribute<uint32> Cluster_NrTripsPerDay_Metro := MakeDefined(rjoin(geometry, Stop_per_mode/Metro/Per_mode_subset/geometry, Stop_per_mode/Metro/Per_mode_subset/Cluster_NrTripsPerDay),0);
+			attribute<uint32> Cluster_NrTripsPerDay_Rail  := MakeDefined(rjoin(geometry, Stop_per_mode/Rail/Per_mode_subset/geometry, Stop_per_mode/Rail/Per_mode_subset/Cluster_NrTripsPerDay),0);
+			attribute<uint32> Cluster_NrTripsPerDay_Bus   := MakeDefined(rjoin(geometry, Stop_per_mode/Bus/Per_mode_subset/geometry, Stop_per_mode/Bus/Per_mode_subset/Cluster_NrTripsPerDay),0);
+			attribute<uint32> Cluster_NrTripsPerDay_Ferry := MakeDefined(rjoin(geometry, Stop_per_mode/Ferry/Per_mode_subset/geometry, Stop_per_mode/Ferry/Per_mode_subset/Cluster_NrTripsPerDay),0);
+			
+			attribute<uint32> Cluster_Count_Tram          := MakeDefined(rjoin(geometry, Stop_per_mode/Tram/Per_mode_subset/geometry, Stop_per_mode/Tram/Per_mode_subset/Cluster_CountStops),0);
+			attribute<uint32> Cluster_Count_Metro         := MakeDefined(rjoin(geometry, Stop_per_mode/Metro/Per_mode_subset/geometry, Stop_per_mode/Metro/Per_mode_subset/Cluster_CountStops),0);
+			attribute<uint32> Cluster_Count_Rail          := MakeDefined(rjoin(geometry, Stop_per_mode/Rail/Per_mode_subset/geometry, Stop_per_mode/Rail/Per_mode_subset/Cluster_CountStops),0);
+			attribute<uint32> Cluster_Count_Bus           := MakeDefined(rjoin(geometry, Stop_per_mode/Bus/Per_mode_subset/geometry, Stop_per_mode/Bus/Per_mode_subset/Cluster_CountStops),0);
+			attribute<uint32> Cluster_Count_Ferry         := MakeDefined(rjoin(geometry, Stop_per_mode/Ferry/Per_mode_subset/geometry, Stop_per_mode/Ferry/Per_mode_subset/Cluster_CountStops),0);
+		}
+		
+		container Generate_tiffs : Descr = "Writes the tifs of the travel time and the distance to the nearest stop of every mode and class, per network (walking, cycling, car)."
+		{
+			parameter<String> Traveltime_Pedestrian := 'Ready',
+			ExplicitSuppliers = "=asList('Dijkstras/Per_ModeDepartureK/'+Mode_X_DepartureMoments3K/name+'/CreateODperNetworkType/pedestrian/OD_traveltime_grid',';')";
+			parameter<String> Traveltime_Bike       := 'Ready',
+			ExplicitSuppliers = "=asList('Dijkstras/Per_ModeDepartureK/'+Mode_X_DepartureMoments3K/name+'/CreateODperNetworkType/bike/OD_traveltime_grid',';')";
+			parameter<String> Traveltime_Car        := 'Ready',
+			ExplicitSuppliers = "=asList('Dijkstras/Per_ModeDepartureK/'+Mode_X_DepartureMoments3K/name+'/CreateODperNetworkType/car/OD_traveltime_grid',';')";
+			
+			parameter<String> Distance_Pedestrian   := 'Ready',
+			ExplicitSuppliers = "=asList('Dijkstras/Per_ModeDepartureK/'+Mode_X_DepartureMoments3K/name+'/CreateODperNetworkType/pedestrian/OD_distance_grid',';')";
+			parameter<String> Distance_Bike         := 'Ready',
+			ExplicitSuppliers = "=asList('Dijkstras/Per_ModeDepartureK/'+Mode_X_DepartureMoments3K/name+'/CreateODperNetworkType/bike/OD_distance_grid',';')";
+			parameter<String> Distance_Car          := 'Ready',
+			ExplicitSuppliers = "=asList('Dijkstras/Per_ModeDepartureK/'+Mode_X_DepartureMoments3K/name+'/CreateODperNetworkType/car/OD_distance_grid',';')";
+		}
+		
+		container Dijkstras
+		{
+			container Per_ModeDepartureK :=
+				for_each_ne(
+					Mode_X_DepartureMoments3K/name
+					, 'Per_ModeDepartureK_T(
+							 '+quote(Mode_X_DepartureMoments3K/mode_name)+'
+							,'+quote(Mode_X_DepartureMoments3K/DepartureMomentK_name)+'
+							, perGridsize/size_'+domain_str+'/points
+							, ModeDepartureK/'+string(Mode_X_DepartureMoments3K/mode_name)+'_'+string(Mode_X_DepartureMoments3K/DepartureMomentK_name)+'/Subset
+						)'
+				);
+				
+			Template Per_ModeDepartureK_T
+			{
+				parameter<string> ModeName;
+				parameter<string> DepartureMoments3K_name;
+				unit<uint32>      org;
+				unit<uint32>      dest;
+				
+				
+				container         CreateODperNetworkType  :=
+					for_each_ne(
+						classifications/OSM/network_type/name
+						,'MakeFSS(org, dest,'+quote(classifications/OSM/network_type/name_alt)+')'
+					);
+					
+				Template MakeFSS
+				{
+					unit<uint32>      org;
+					unit<uint32>      dest;
+					parameter<string> network_type;
+					//////
+					container         Create_Optimised_Network         := ='Templates/CreateNetwork_Efficient_T(Org, Dest, SourceData/Infrastructure/OSM/Network_'+network_type+', '+quote(network_type)+', FALSE)', Descr = "The OSM network of network_type, with the cells (org) and the stops (dest) connected to it.";
+					
+					unit<uint32>      LinkSet                          := Create_Optimised_Network/CreateMoreEfficientNetwork/FinalLinkSet;
+					unit<uint32> NodeSet := Create_Optimised_Network/CreateMoreEfficientNetwork/FinalNodeSet
+					{
+						attribute<.> OrgNode_rel   (org) := rlookup(org/geometry,  geometry);
+						attribute<.> DestNode_rel (dest) := rlookup(dest/geometry, geometry);
+					}
+
+					attribute<min_f>  impedance              (LinkSet) := ='convert(LinkSet/Impedance_per_ImpedanceType/max_'+network_type+', min_f)';
+					attribute<km>     distance               (LinkSet) := ='LinkSet/Distance_per_ImpedanceType/max_'+network_type;
+
+					attribute<min_f>  OD_traveltime          (NodeSet) :=
+						impedance_table(
+							  'bidirectional(link_flag);startPoint(Node_rel);cut(OrgZone_max_imp)'
+							, impedance
+							, LinkSet/F1
+							, LinkSet/F2
+							
+							, NOT(LinkSet/IsOneDirection)
+							, NodeSet/DestNode_rel
+							, MaxSearchTime
+						);
+					attribute<min_f>  OD_traveltime_org          (org) := OD_traveltime[NodeSet/OrgNode_rel];
+					attribute<min_f>  OD_traveltime_grid (grid_domain) := sum(OD_traveltime_org, org/grid_rel), StorageName = "='%LocalDataProjDir%/Output/OD_korste_reistijd_'+network_type+'_eerstehaltevan_'+ModeName+'_'+DepartureMoments3K_name+'.tif'", StorageType = "gdalwrite.grid";
+					
+					parameter<km>     MaxTravelDistance                := ='convert(MaxSearchTime, hr_f) * /ModelParameters/'+(lowercase(network_type) == 'walking' || lowercase(network_type) == 'cycling' ? '' : 'Advanced/')+network_type+'Speed_kmhr';
+					
+					attribute<km>     OD_distance            (NodeSet) :=
+						impedance_table(
+							  'bidirectional(link_flag);startPoint(Node_rel);cut(OrgZone_max_imp)'
+							, distance
+							, LinkSet/F1
+							, LinkSet/F2
+							
+							, NOT(LinkSet/IsOneDirection)
+							, NodeSet/DestNode_rel
+							, MaxTravelDistance
+						);
+					attribute<km>     OD_distance_org            (org) := OD_distance[NodeSet/OrgNode_rel];
+					attribute<km>     OD_distance_grid   (grid_domain) := sum(OD_distance_org, org/grid_rel), StorageName = "='%LocalDataProjDir%/Output/OD_korste_afstand_'+network_type+'_eerstehaltevan_'+ModeName+'_'+DepartureMoments3K_name+'.tif'", StorageType = "gdalwrite.grid";
+					
+				}
+			}
+		}
+		
+		container         ModeDepartureK          :=
+			for_each_ne(
+				Mode_X_DepartureMoments3K/name
+				, 'ModeDepartureK_T('+quote(Mode_X_DepartureMoments3K/Mode_name)+','+quote(Mode_X_DepartureMoments3K/DepartureMomentK_name)+','+string(Mode_X_DepartureMoments3K/Class_lower)+','+string(Mode_X_DepartureMoments3K/Class_upper)+')'
+			);	
+		
+		Template ModeDepartureK_T
+		{
+			parameter<string> Mode;
+			parameter<string> DepartureMomentK;
+			parameter<uint32> Class_lowerbound;
+			parameter<uint32> Class_upperbound;
+
+			unit<uint32> subset := ='select_with_org_rel(Stop_per_mode/'+Mode+'/Per_mode_subset/Cluster_NrTripsPerDay >= Class_lowerbound && Stop_per_mode/'+Mode+'/Per_mode_subset/Cluster_NrTripsPerDay < Class_upperbound)'
+			{
+				attribute<rdc>    geometry              := ='Stop_per_mode/'+Mode+'/Per_mode_subset/geometry[org_rel]';
+				attribute<string> Label                 := ='Stop_per_mode/'+Mode+'/Per_mode_subset/Label[org_rel]', DialogType = "LabelText";
+				attribute<uint32> NrTripsPerDay         := ='Stop_per_mode/'+Mode+'/Per_mode_subset/NrTripsPerDay[org_rel]';
+				attribute<uint32> Cluster_NrTripsPerDay := ='Stop_per_mode/'+Mode+'/Per_mode_subset/Cluster_NrTripsPerDay[org_rel]';
+				attribute<uint32> Cluster_CountStops    := ='Stop_per_mode/'+Mode+'/Per_mode_subset/Cluster_CountStops[org_rel]';
+			}
+		}
+		
+		container         Stop_per_mode           :=
+			for_each_ne(
+				Modes/name
+				, 'Stop_per_mode_T('+quote(Modes/name)+')'
+			);	
+		
+		Template Stop_per_mode_T
+		{
+			parameter<string> Mode;
+			
+			unit<uint32> Per_mode_subset := select_with_org_rel(Stops_total/ModeName == Mode)
+			{
+				attribute<rdc>    geometry              := Stops_total/geometry[org_rel];
+				attribute<RegioIndelingen/Provincie> prov_rel := MakeDefined(point_in_polygon(geometry, RegioIndelingen/Provincie/Geometry), Province_Outside);
+				attribute<string> Label                 := Stops_total/Label[org_rel];
+				attribute<uint32> NrTripsPerDay         := Stops_total/NrTripsPerDay[org_rel];
+				attribute<uint32> Cluster_NrTripsPerDay := rjoin(geometry, StopMatrix_merged/geometry, StopMatrix_merged/Cluster_NrTripsPerDay);
+				attribute<uint32> Cluster_CountStops    := rjoin(geometry, StopMatrix_merged/geometry, StopMatrix_merged/Cluster_CountStops);
+				
+				attribute<uint32> classify_ClusterTrips (DepartureMoments_3K) := ClassifyJenksFisher(Cluster_NrTripsPerDay, DepartureMoments_3K);
+				
+				unit<uint32> StopMatrix_merged := ='union_unit('+AsItemList('StopsMatrix_PerProv/'+RegioIndelingen/Provincie/name+'/Stops_subset')+')'
+				{
+					attribute<rdc>    geometry              := ='union_data(., '+AsItemList('StopsMatrix_PerProv/'+RegioIndelingen/Provincie/name+'/Stops_subset/geometry')+')';
+					attribute<string> StopName              := ='union_data(., '+AsItemList('StopsMatrix_PerProv/'+RegioIndelingen/Provincie/name+'/Stops_subset/stop_name')+')';
+					attribute<uint32> Cluster_NrTripsPerDay := ='union_data(., '+AsItemList('StopsMatrix_PerProv/'+RegioIndelingen/Provincie/name+'/Stops_subset/Cluster_NrTripsPerDay')+')';
+					attribute<uint32> Cluster_CountStops    := ='union_data(., '+AsItemList('StopsMatrix_PerProv/'+RegioIndelingen/Provincie/name+'/Stops_subset/Cluster_CountStops')+')';
+				}
+
+				container         StopsMatrix_PerProv   :=
+					for_each_ne(
+						RegioIndelingen/Provincie/name
+						, 'StopsMatrix_PerProv_T('+string(id(RegioIndelingen/Provincie))+')'
+					);
+				
+				Template StopsMatrix_PerProv_T
+				{
+					parameter<uint32> prov_rel;
+					
+					unit<uint32> Stops_subset := select_with_org_rel(Per_mode_subset/prov_rel == prov_rel)
+					{
+						attribute<rdc>    geometry              := Per_mode_subset/geometry[org_rel];
+						attribute<string> stop_name             := Per_mode_subset/Label[org_rel];
+						attribute<uint32> NrTripsPerDay         := Per_mode_subset/NrTripsPerDay[org_rel];
+						
+						attribute<uint32> Cluster_NrTripsPerDay := StopsClustered/SumTrips;
+						attribute<uint32> Cluster_CountStops    := StopsClustered/CountStops;
+					}
+					
+					unit<uint32> StopsMatrix := combine(Stops_subset, Stops_subset)
+					{
+						attribute<rdc>     point_1              := Stops_subset/geometry[first_rel];
+						attribute<rdc>     point_2              := Stops_subset/geometry[second_rel];
+						attribute<string>  stop_1_name          := Stops_subset/stop_name[first_rel];
+						attribute<string>  stop_2_name          := Stops_subset/stop_name[second_rel];
+						attribute<uint32>  NrTripsPerDay_stop_1 := Stops_subset/NrTripsPerDay[first_rel];
+						attribute<uint32>  NrTripsPerDay_stop_2 := Stops_subset/NrTripsPerDay[second_rel];
+						
+						attribute<float32> x_1                  := PointCol(point_1)[float32];
+						attribute<float32> y_1                  := PointRow(point_1)[float32];
+						attribute<float32> x_2                  := PointCol(point_2)[float32];
+						attribute<float32> y_2                  := PointRow(point_2)[float32];
+						attribute<float32> delta_x              := abs(x_1 - x_2)^2f;
+						attribute<float32> delta_y              := abs(y_1 - y_2)^2f;
+						attribute<m>       dist                 := MakeDefined(sqrt(delta_x + delta_y)[m],0[m]);
+					}
+					
+					unit<uint32> StopsClustered := select_with_org_rel(StopsMatrix/dist < Distance_StopClustering)
+					{
+						attribute<rdc>    point_1                   := StopsMatrix/point_1[org_rel];
+						attribute<rdc>    point_2                   := StopsMatrix/point_2[org_rel];
+						attribute<uint32> stop_rel                  := rlookup(point_1, Stops_subset/geometry);
+						attribute<string> stop_1_name               := StopsMatrix/stop_1_name[org_rel];
+						attribute<string> stop_2_name               := StopsMatrix/stop_2_name[org_rel];
+						attribute<uint32> NrTripsPerDay_stop_1      := StopsMatrix/NrTripsPerDay_stop_1[org_rel];
+						attribute<uint32> NrTripsPerDay_stop_2      := StopsMatrix/NrTripsPerDay_stop_2[org_rel];
+						attribute<m>      dist                      := StopsMatrix/dist[org_rel];
+						
+						attribute<uint32> SumTrips   (Stops_subset) := sum(NrTripsPerDay_stop_2, stop_rel);
+						attribute<uint32> CountStops (Stops_subset) := count(NrTripsPerDay_stop_2, stop_rel);
+					}
+				}
+			}
+		}
+		
+		unit<uint32> DepartureMoments_3K : nrofrows = 3, Descr = "Three classes of the number of trips per day of a stop cluster (Weinig, Gemiddeld, Veel), with per mode the class breaks by Jenks-Fisher on Cluster_NrTripsPerDay."
+		{
+			attribute<string> Name        : ['Weinig','Gemiddeld','Veel'];
+			attribute<uint32> Tram_lower  := Stop_per_mode/Tram/Per_mode_subset/classify_ClusterTrips;
+			attribute<uint32> Metro_lower := Stop_per_mode/Metro/Per_mode_subset/classify_ClusterTrips;
+			attribute<uint32> Rail_lower  := Stop_per_mode/Rail/Per_mode_subset/classify_ClusterTrips;
+			attribute<uint32> Bus_lower   := Stop_per_mode/Bus/Per_mode_subset/classify_ClusterTrips;
+			attribute<uint32> Ferry_lower := Stop_per_mode/Ferry/Per_mode_subset/classify_ClusterTrips;
+			
+			attribute<uint32> Tram_upper  := MakeDefined(Tram_lower[id(.) + 1], MaxClusterTripsPerDay);
+			attribute<uint32> Metro_upper := MakeDefined(Metro_lower[id(.) + 1], MaxClusterTripsPerDay);
+			attribute<uint32> Rail_upper  := MakeDefined(Rail_lower[id(.) + 1], MaxClusterTripsPerDay);
+			attribute<uint32> Bus_upper   := MakeDefined(Bus_lower[id(.) + 1], MaxClusterTripsPerDay);
+			attribute<uint32> Ferry_upper := MakeDefined(Ferry_lower[id(.) + 1], MaxClusterTripsPerDay);
+			
+			container         V           := for_each_nedv(Name, string(id(.)), void, .);
+		}
+		
+		unit<uint32> Mode_X_DepartureMoments3K := combine(GTFS_Modes/Selection,DepartureMoments_3K)
+		{
+			attribute<string> Mode_name             := GTFS_Modes/Selection/name[first_rel];
+			attribute<string> DepartureMomentK_name := DepartureMoments_3K/name[second_rel];
+			attribute<string> name                  := Mode_name + '_' + DepartureMomentK_name;
+			
+			attribute<uint32> Class_lower           := Mode_name == 'Tram'
+			                                           ? DepartureMoments_3K/Tram_lower[second_rel]
+			                                           : Mode_name == 'Metro'
+			                                               ? DepartureMoments_3K/Metro_lower[second_rel]
+			                                               : Mode_name == 'Rail'
+			                                                   ? DepartureMoments_3K/Rail_lower[second_rel]
+			                                                   : Mode_name == 'Bus'
+			                                                       ? DepartureMoments_3K/Bus_lower[second_rel]
+			                                                       : DepartureMoments_3K/Ferry_lower[second_rel];
+			attribute<uint32> Class_upper           := Mode_name == 'Tram'
+			                                           ? DepartureMoments_3K/Tram_upper[second_rel]
+			                                           : Mode_name == 'Metro'
+			                                               ? DepartureMoments_3K/Metro_upper[second_rel]
+			                                               : Mode_name == 'Rail'
+			                                                   ? DepartureMoments_3K/Rail_upper[second_rel]
+			                                                   : Mode_name == 'Bus'
+			                                                       ? DepartureMoments_3K/Bus_upper[second_rel]
+			                                                       : DepartureMoments_3K/Ferry_upper[second_rel];
+		}
+	
+	}
+
+
+	container Network_RuimteScanner : Descr = "The prepared OSM network of the Netherlands as a GeoParquet for the RuimteScanner: per link its road type, car speed and direction and the networks it belongs to, so that the RuimteScanner selects the network it needs; RSopen groups shops along the walking network into shopping centres (BaseData/Afleiding_Winkelcentra)."
+	{
+		unit<uint32> Final_Network := Infrastructure/OSM/Final_Network;
+		unit<uint32> Selection := select_with_org_rel(IsDefined(point_in_polygon(first_point(Final_Network/geometry), RegioIndelingen/NL/Netherlands_10kbuffer)))
+		, Descr = "The links of the final network whose first point lies in the Netherlands or within 10 km of its border; the buffer keeps the links along the coast and in the Belgian enclaves of Baarle-Hertog.";
+
+		unit<uint32>      LayerCreationOptions : NrOfRows = 2;
+		attribute<string> GDAL_LayerCreationOptions (LayerCreationOptions) : ['COMPRESSION=ZSTD', 'WRITE_COVERING_BBOX=NO']
+		, Descr = "Zstd, and no bounding box column per link: GDAL adds one by default, it takes a large part of the file and the RuimteScanner does not use it.";
+		unit<uint32> Network := Selection
+		, StorageName = "='%LocalDataProjDir%/Output/OSM_NL_'+Infrastructure/OSM/file_date+'.parquet'"
+		, StorageType = "gdalwrite.vect"
+		, Descr = "Writes the selected links to the Output folder; the RuimteScanner reads the file from its own share."
+		{
+			attribute<rdc>    geometry               (arc) := Final_Network/geometry[Selection/org_rel];
+			attribute<string> OSM_id                       := Final_Network/OSM_id[Selection/org_rel];
+			attribute<string> roadType_label               := Final_Network/roadType_label[Selection/org_rel];
+			attribute<km_hr>  maxspeed                     := Final_Network/maxspeed[Selection/org_rel], Descr = "The car speed of the link: its tagged maxspeed, or else the quantile of its road type.";
+			attribute<bool>   IsOneDirection               := Final_Network/IsOneDirection[Selection/org_rel];
+			attribute<bool>   InCarNetwork                 := Final_Network/isPartOfCarNetwork[Selection/org_rel];
+			attribute<bool>   InCyclingNetwork             := Final_Network/isPartOfCyclingNetwork[Selection/org_rel];
+			attribute<bool>   InWalkingNetwork             := Final_Network/isPartOfWalkingNetwork[Selection/org_rel];
+		}
+	}
+}

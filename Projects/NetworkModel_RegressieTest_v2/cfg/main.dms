@@ -1,0 +1,225 @@
+container NetworkModel : IntegrityCheck = "GeoDMSVersion() >= 20.2800" // 20.28.0: older versions need more memory in pareto_optimal_eps; format 17.1.2 -> 17.0102
+{ 	
+	// HOW TO RUN THE MODEL (the wiki, How to run the model, has the details):
+	// 1. Choose in ModelParameters the analysis moment and day, the part of the day, the origins and destinations, the variant (the pre- and
+	//    post-transport types and the direct trips) and the criteria of the merge.
+	// 2. Run batch\UpdateAll.cmd (or batch\ScheduleUpdateAll.cmd all, a scheduled task that keeps running when the window that started it
+	//    closes, as long as the user stays logged on). It checks the settings
+	//    (ChecksBeforeRunning/Report), makes the caches, calculates the components of the variant one after the other, each in its own GeoDmsRun
+	//    steps and output folder, skips a component whose output is complete, and merges them. With -variant <name> a call makes a merge
+	//    variant of ModelParameters/MergeVariants, and with -set <name> <value> it gives a setting of group 1, without an edit of ModelParameters.
+	// 3. In GeoDmsGui, ModelParameters/GuiComponent chooses the component to look at; the steps under MakeUnlinkedData make the same caches as
+	//    UpdateAll, and NetworkSetup/GenerateOutput/Generate_Output the output in one process, which only suits a small set or one OD pair.
+
+	container ChecksBeforeRunning : Descr = "Checks of the settings, which batch/UpdateAll.cmd runs first (Report), and of the blocks and prices before the chain and output steps; each gives PASS or FAIL with what to change."
+	{
+		// The settings, in Report. They read ModelParameters and its small tables, and reach an item with an IntegrityCheck (such as
+		// Impl/Analysis_date) only through an indirect expression, after the check it depends on has passed: a wrong setting then gives this
+		// message and not the IntegrityCheck of a later item.
+		// The settings given for this call (batch/UpdateAll.cmd -variant, -set), first, because they replace values of ModelParameters.
+		parameter<string> Check_Given           := ModelParameters/Impl/Given/List != '' ? 'PASS: given for this call, in place of ModelParameters:' + ModelParameters/Impl/Given/List + '.'
+		                                           : 'PASS: no settings given for this call (-variant, -set); ModelParameters applies as it is.'
+		, Descr = "Which settings this call gives in place of those of ModelParameters (Impl/Given): the merge variant and the settings of -set.";
+		unit<uint8>       RunnableMoments       := select_with_attr_by_cond(ModelParameters/AnalysisMomentPresets, ModelParameters/AnalysisMomentPresets/Analysis_date != '' && ModelParameters/AnalysisMomentPresets/GTFS_file_date != '')
+		, Descr = "The analysis moments with an analysis day and a GTFS feed.";
+		parameter<string> Moment                := ModelParameters/AnalysisMoment;
+		parameter<bool>   Moment_Known          := IsDefined(rlookup(Moment, ModelParameters/AnalysisMomentPresets/name));
+		parameter<string> Moment_Feed           := MakeDefined(rjoin(Moment, ModelParameters/AnalysisMomentPresets/name, ModelParameters/AnalysisMomentPresets/GTFS_file_date), '');
+		parameter<string> Moment_Day            := ModelParameters/AnalysisDay != '' ? ModelParameters/AnalysisDay : MakeDefined(rjoin(Moment, ModelParameters/AnalysisMomentPresets/name, ModelParameters/AnalysisMomentPresets/Analysis_date), '');
+		parameter<string> Check_AnalysisMoment  := !Moment_Known ? 'FAIL: AnalysisMoment ' + Moment + ' is not in AnalysisMomentPresets; choose one of ' + asList(RunnableMoments/name, ', ') + '.'
+		                                           : Moment_Feed == '' ? 'FAIL: AnalysisMoment ' + Moment + ' has no GTFS feed in AnalysisMomentPresets; choose one of ' + asList(RunnableMoments/name, ', ') + '.'
+		                                           : strlen(Moment_Day) != 8 ? 'FAIL: no analysis day: AnalysisDay ''' + ModelParameters/AnalysisDay + ''' is not yyyymmdd, or AnalysisMoment ' + Moment + ' has no analysis day; set AnalysisDay as yyyymmdd or choose one of ' + asList(RunnableMoments/name, ', ') + '.'
+		                                           : 'PASS: AnalysisMoment ' + Moment + ', analysis day ' + Moment_Day + ', GTFS feed ' + Moment_Feed + '.'
+		, Descr = "Does AnalysisMoment have a GTFS feed, and is there an analysis day (AnalysisDay, or that of AnalysisMoment)?";
+		parameter<string> Check_PartOfDay       := IsDefined(rlookup(ModelParameters/PartOfDay, ModelParameters/PartsOfDay/name))
+		                                           ? 'PASS: PartOfDay ' + ModelParameters/PartOfDay + ', departures from ' + string(rjoin(ModelParameters/PartOfDay, ModelParameters/PartsOfDay/name, ModelParameters/PartsOfDay/DepartureHour)) + ':00.'
+		                                           : 'FAIL: PartOfDay ' + ModelParameters/PartOfDay + ' is not in PartsOfDay; choose one of ' + asList(ModelParameters/PartsOfDay/name, ', ') + '.'
+		, Descr = "Is PartOfDay a row of PartsOfDay?";
+		// The NS fare class of the run (Impl/NS_FareClass): NS_TariffChoice in a part of the day off-peak, the full fare in the NS peak hours.
+		parameter<string> Check_NS_FareClass    := substr(Check_PartOfDay, 0, 4) != 'PASS' ? 'FAIL: the NS fare class is not checked, because PartOfDay is wrong (see above).'
+		                                           : ModelParameters/Advanced/NS_TariffChoice != 'Price_FullFare' && ModelParameters/Advanced/NS_TariffChoice != 'Price_20pct_Discount' && ModelParameters/Advanced/NS_TariffChoice != 'Price_40pct_Discount'
+		                                           ? 'FAIL: NS_TariffChoice ' + ModelParameters/Advanced/NS_TariffChoice + ' is not a fare class; choose Price_FullFare, Price_20pct_Discount or Price_40pct_Discount.'
+		                                           : ModelParameters/Impl/NS_FareClass != ModelParameters/Advanced/NS_TariffChoice
+		                                           ? 'PASS: NS fare class ' + ModelParameters/Impl/NS_FareClass + ' in PartOfDay ' + ModelParameters/PartOfDay + ', which falls in the NS peak hours (PartsOfDay/NS_OffPeak); NS_TariffChoice ' + ModelParameters/Advanced/NS_TariffChoice + ' applies only off-peak.'
+		                                           : 'PASS: NS fare class ' + ModelParameters/Impl/NS_FareClass + ' in PartOfDay ' + ModelParameters/PartOfDay + '.'
+		, Descr = "The NS fare class of the run, Impl/NS_FareClass: NS_TariffChoice in a part of the day off-peak, the full fare in the NS peak hours (PartsOfDay/NS_OffPeak).";
+		parameter<bool>   Orgset_Known          := IsDefined(rlookup(lowercase(ModelParameters/Orgset), lowercase(ModelParameters/Advanced/org_domain_list/label)));
+		parameter<bool>   Destset_Known         := IsDefined(rlookup(lowercase(ModelParameters/Destset), lowercase(ModelParameters/Advanced/dest_domain_list/label)));
+		parameter<string> Check_Sets            := !Orgset_Known ? 'FAIL: Orgset ' + ModelParameters/Orgset + ' is not in Advanced/org_domain_list; choose one of ' + asList(ModelParameters/Advanced/org_domain_list/label, ', ') + '.'
+		                                           : !Destset_Known ? 'FAIL: Destset ' + ModelParameters/Destset + ' is not in Advanced/dest_domain_list; choose one of ' + asList(ModelParameters/Advanced/dest_domain_list/label, ', ') + '.'
+		                                           : 'PASS: origins ' + ModelParameters/Orgset + ', destinations ' + ModelParameters/Destset + '; ' + string(ModelParameters/Impl/NrOrgs_All) + ' origins and ' + string(ModelParameters/Impl/NrDests_All) + ' destinations, the output in ' + string(ModelParameters/Advanced/NumberOfOrgBlocks_All) + ' origin blocks of at most ' + string(ModelParameters/Advanced/MaxOrgBlockSize) + ' origins.'
+		, Descr = "Are Orgset and Destset in the lists of origin and destination sets? The line also gives their sizes and the origin blocks of the output step that follow from them.";
+		unit<uint8>       PreOn                 := select_with_attr_by_cond(Classifications/PreTransportTypes, Classifications/PreTransportTypes/Selected), Descr = "The pre-transport types that are on.";
+		unit<uint8>       PostOn                := select_with_attr_by_cond(Classifications/PostTransportTypes, Classifications/PostTransportTypes/Selected), Descr = "The post-transport types that are on.";
+		// A merge variant names its components: every name must be a component, once. The number of names is the number of commas in
+		// Impl/Variant_Components, which has one before and after every name, less one.
+		parameter<string> Variant_Name          := ModelParameters/Impl/Given/Variant;
+		parameter<uint32> Variant_NameCount     := strcount(ModelParameters/Impl/Variant_Components, ',') - 1;
+		parameter<string> Check_MergeVariant    := !ModelParameters/Impl/Variant_Known ? 'FAIL: the merge variant ' + Variant_Name + ' (-variant) is not in ModelParameters/MergeVariants; choose one of ' + asList(ModelParameters/MergeVariants/name, ', ') + ', or all.'
+		                                           : #ModelParameters/Impl/VariantComponents != Variant_NameCount ? 'FAIL: the merge variant ' + Variant_Name + ' names an unknown or repeated component in ''' + ModelParameters/MergeVariants/Components[ModelParameters/Impl/Variant_rel] + ''' (ModelParameters/MergeVariants); use each name once, from WW, CC, Car and <pre>_PT_<post> with pre-transport ' + asList(Classifications/PreTransportTypes/code, ', ') + ' and post-transport ' + asList(Classifications/PostTransportTypes/code, ', ') + '.'
+		                                           : 'PASS: merge variant ' + Variant_Name + ' (Merged' + string(ModelParameters/MergeRunNr) + ') with ' + string(#ModelParameters/Impl/VariantComponents) + (#ModelParameters/Impl/VariantComponents == 1 ? ' component: ' : ' components: ') + asList(ModelParameters/Impl/VariantComponents/name, ', ') + '.'
+		, Descr = "Is the given merge variant a row of ModelParameters/MergeVariants, and is every component it names a component, once?";
+		parameter<string> Check_Variant         := ModelParameters/Impl/HasVariant ? Check_MergeVariant
+		                                           : #PreOn > 0 && #PostOn == 0 ? 'FAIL: pre-transport types are on (' + asList(PreOn/code, ', ') + ') but no post-transport type; switch one on in ModelParameters/PostTransport, or switch the pre-transport types off.'
+		                                           : #PreOn == 0 && #PostOn > 0 ? 'FAIL: post-transport types are on (' + asList(PostOn/code, ', ') + ') but no pre-transport type; switch one on in ModelParameters/PreTransport, or switch the post-transport types off.'
+		                                           : #ModelParameters/Impl/VariantComponents == 0 ? 'FAIL: the variant has no components; switch on a pre- and a post-transport type, or a direct trip (ModelParameters, group 2).'
+		                                           : 'PASS: the variant has ' + string(#ModelParameters/Impl/VariantComponents) + (#ModelParameters/Impl/VariantComponents == 1 ? ' component: ' : ' components: ') + asList(ModelParameters/Impl/VariantComponents/name, ', ') + '.'
+		, Descr = "Does the variant have components: those of the merge variant, or without one, is no pre-transport type on without a post-transport type, or the other way round?";
+		// The criteria of the merge: every name must be Price, Price_Augm, Time, Car or Bike. Removing the known names one by one, each with the
+		// comma before and after it, leaves only commas when there are no others; a comma stays between two neighbours.
+		parameter<string> MergeCriteria_List    := ',' + lowercase(replace(ModelParameters/MergeCriteria, ' ', '')) + ',';
+		parameter<string> MergeCriteria_Rest    := replace(replace(replace(replace(replace(MergeCriteria_List, ',price_augm,', ','), ',price,', ','), ',time,', ','), ',car,', ','), ',bike,', ',');
+		parameter<string> Check_MergeCriteria   := ModelParameters/Impl/HasVariant && !ModelParameters/Impl/Variant_Known ? 'FAIL: the criteria of the merge are not checked, because the merge variant is unknown (see above).'
+		                                           : !ModelParameters/Merge && !ModelParameters/Impl/HasVariant ? 'PASS: no merge (Merge is FALSE).'
+		                                           : replace(MergeCriteria_Rest, ',', '') != '' ? 'FAIL: MergeCriteria ''' + ModelParameters/MergeCriteria + ''' names an unknown or repeated criterion; use a subset of Price or Price_Augm, Time, Car and Bike, separated by commas.'
+		                                           : !IsDefined(strpos(MergeCriteria_List, ',price')) && !IsDefined(strpos(MergeCriteria_List, ',time,')) ? 'FAIL: MergeCriteria ''' + ModelParameters/MergeCriteria + ''' needs Price, Price_Augm or Time.'
+		                                           : 'PASS: merge on ' + ModelParameters/MergeCriteria + '.'
+		, Descr = "Are the criteria of the merge a subset of Price or Price_Augm, Time, Car and Bike, with price or time among them?";
+		// A merge reads the output of its components as parquet (NetworkSetup/ComponentMerge); with OutputFormat 'csv' they write only csv.
+		parameter<string> Check_OutputFormat    := !ModelParameters/Merge && !ModelParameters/Impl/HasVariant ? 'PASS: no merge (Merge is FALSE).'
+		                                           : ModelParameters/OutputFormat != 'parquet' ? 'FAIL: a merge reads the output of its components as parquet, but OutputFormat is ''' + ModelParameters/OutputFormat + '''; set OutputFormat to ''parquet'', or Merge to FALSE.'
+		                                           : 'PASS: the components write parquet, which the merge reads.'
+		, Descr = "With a merge, do the components write parquet, which the merge reads?";
+		// The GTFS feed: its cache must exist, and it must hold every service day that the analysis window of PartOfDay on the analysis day needs
+		// (LoadFeeds/ServiceDays); only after Check_AnalysisMoment and Check_PartOfDay, because both set the day and the window.
+		parameter<bool>   DayAndWindowKnown     := substr(Check_AnalysisMoment, 0, 4) == 'PASS' && substr(Check_PartOfDay, 0, 4) == 'PASS';
+		parameter<string> Check_GTFS            := = DayAndWindowKnown ? 'GTFS/Result' : quote('FAIL: the GTFS feed is not checked, because the analysis moment, day or part of the day is wrong (see above).')
+		, Descr = "Does the GTFS cache of the feed exist, and does the feed hold the service days that the part of the day on the analysis day needs, without a change of daylight saving time?";
+		container GTFS : Descr = "The check of the GTFS feed, reached only when the analysis day and the part of the day are known."
+		{
+			parameter<string> Cache          := expand(., /SourceData/Infrastructure/GTFS/LoadFeeds/CachePath);
+			parameter<bool>   CacheExists    := /SourceData/Infrastructure/GTFS/LoadFeeds/IsWritten;
+			parameter<string> Result         := = CacheExists ? 'Days' : quote('FAIL: the GTFS cache ' + Cache + ' does not exist or is incomplete; run batch/UpdateAll.cmd sources.');
+			container         ServiceDays    := /SourceData/Infrastructure/GTFS/LoadFeeds/ServiceDays;
+			parameter<string> Days           := !ServiceDays/ServiceDaysComplete ? 'FAIL: the GTFS feed ' + ModelParameters/Impl/GTFS_file_date + ' does not hold all service days that PartOfDay ' + ModelParameters/PartOfDay + ' on ' + ModelParameters/Impl/Analysis_date + ' needs: ' + ServiceDays/Report + '. Choose another AnalysisDay or PartOfDay, or an AnalysisMoment whose feed covers them.'
+			                                    : !ServiceDays/NoDSTChange ? 'FAIL: the analysis day ' + ModelParameters/Impl/Analysis_date + ' or, for a window past midnight, the next day changes to or from daylight saving time; choose another AnalysisDay.'
+			                                    : 'PASS: the GTFS feed ' + ModelParameters/Impl/GTFS_file_date + ' holds the service days of the window: ' + ServiceDays/Report + '.';
+		}
+		// The OSM network cache of the analysis moment, which the walking and cycling legs and trips read; only after Check_AnalysisMoment.
+		parameter<string> Check_OSM             := = substr(Check_AnalysisMoment, 0, 4) == 'PASS' ? 'OSM/Result' : quote('FAIL: the OSM network is not checked, because the analysis moment or day is wrong (see above).')
+		, Descr = "Does the OSM network cache of the analysis moment exist?";
+		container OSM : Descr = "The check of the OSM network cache, reached only when the analysis moment is known."
+		{
+			parameter<string> Cache          := expand(., /SourceData/Infrastructure/OSM/CachePath);
+			parameter<string> Result         := /SourceData/Infrastructure/OSM/IsWritten ? 'PASS: the OSM network cache ' + Cache + ' exists.' : 'FAIL: the OSM network cache ' + Cache + ' does not exist or is incomplete; run batch/UpdateAll.cmd sources.';
+		}
+		parameter<bool>   VariantHasCar         := any(ModelParameters/Impl/VariantComponents/DirectCar);
+		parameter<string> Check_CarDay          := = !VariantHasCar ? quote('PASS: no direct car trip in the variant.')
+		                                           : substr(Check_AnalysisMoment, 0, 4) != 'PASS' ? quote('FAIL: the day of the car is not checked, because the analysis moment or day is wrong (see above).')
+		                                           : ModelParameters/Impl/CarTimeDependent && !IsDefined(rlookup(lowercase(ModelParameters/CongestionSpeed_DaySelection), /Units/Weekdays/name)) ? quote('FAIL: CongestionSpeed_DaySelection ''' + ModelParameters/CongestionSpeed_DaySelection + ''' is not a day of the week, which the time-dependent car trip needs (Impl/CarTimeDependent); choose one such as tuesday. Weekday, Weekend and Week hold an average speed in TomTom, without a speed profile over the day.')
+		                                           : '/SourceData/Infrastructure/GTFS/LoadFeeds/ServiceDays/WeekdayMatchesCongestionDay ? ' + quote('PASS: the analysis day falls on the TomTom day ' + ModelParameters/CongestionSpeed_DaySelection + ' of the car.') + ' : ' + quote('FAIL: the analysis day does not fall on the TomTom day ' + ModelParameters/CongestionSpeed_DaySelection + ' of the car (CongestionSpeed_DaySelection); choose another AnalysisDay or day selection.')
+		, Descr = "With a direct car trip in the variant: does the analysis day fall on the day of the TomTom speeds, and is that a day of the week when the car trip is time-dependent?";
+		// the output label and the number of transfers, which otherwise stop a run only at its first output step or in the OD pair mode.
+		// Reading OutputLabel applies its IntegrityCheck, so a wrong label stops the first step of the run with that message.
+		parameter<string> Check_OutputLabel     := 'PASS: output label ' + ModelParameters/OutputLabel + '.', Descr = "Is OutputLabel a valid name for the output folders? Reading it applies its IntegrityCheck at the first step of a run instead of at its first output step.";
+		parameter<string> Check_MaxTransfers    := ModelParameters/Impl/IsOD && ModelParameters/Max_transfers > 3w
+		                                           ? 'FAIL: Max_transfers ' + string(ModelParameters/Max_transfers) + ' in the OD pair mode, which follows at most four rides (OD_Chains); set Max_transfers to 3 or less.'
+		                                           : 'PASS: at most ' + string(ModelParameters/Max_transfers) + ' transfers.'
+		, Descr = "Does the OD pair mode get at most four rides, the number that OD_Chains follows?";
+		parameter<string> Report_Settings       := Check_Given + '\n' + Check_AnalysisMoment + '\n' + Check_PartOfDay + '\n' + Check_NS_FareClass + '\n' + Check_Sets + '\n' + Check_Variant + '\n' + Check_MergeCriteria + '\n' + Check_OutputFormat + '\n' + Check_OutputLabel + '\n' + Check_MaxTransfers + '\n'
+		, StorageName = "%LocalDataProjDir%/batch_log/checks_settings.txt", StorageType = "str"
+		, Descr = "The checks of the settings alone, one per line, which batch/UpdateAll.cmd writes and shows before the sources step; it stops at a line with FAIL.";
+		// the fare tables, for a variant with public transport and once the GTFS feed is right, so that a wrong table stops the run
+		// before its chains instead of a check in the chain step that saw only the DOVA table.
+		parameter<bool>   VariantHasPT          := any(ModelParameters/Impl/VariantComponents/WithPT);
+		parameter<string> Check_PriceCoverage   := = !VariantHasPT ? quote('PASS: no public transport in the variant, so the fare tables are not checked.')
+		                                           : substr(Check_GTFS, 0, 4) != 'PASS' ? quote('FAIL: the fare tables are not checked, because the GTFS feed is not right (see above).')
+		                                           : 'PT_CheckPriceCoverage'
+		, Descr = "With public transport in the variant: are the fare tables filled, with a rule for every combination of mode and agency of the feed? Rules of one key with different prices give FAIL; a missing rule, an unusual price, a key of more rules with one price or an unknown concession area gives WARN, which does not stop the run.";
+		parameter<string> Report                := Report_Settings + Check_OSM + '\n' + Check_GTFS + '\n' + Check_CarDay + '\n' + Check_PriceCoverage + '\n'
+		, StorageName = "%LocalDataProjDir%/batch_log/checks.txt", StorageType = "str"
+		, Descr = "The checks of the settings and of the caches of the sources (OSM and GTFS), one per line, which batch/UpdateAll.cmd writes and shows after the sources step; it stops at a line with FAIL.";
+		parameter<string> Components            := asList(ModelParameters/Impl/VariantComponents/name + ';' + (ModelParameters/Impl/VariantComponents/WithPT ? '1' : '0') + ';' + (ModelParameters/Impl/VariantComponents/DirectCar ? '1' : '0'), '\n') + '\n'
+		                                           + (ModelParameters/Merge || ModelParameters/Impl/HasVariant ? 'Merged;0;0\n' : '')
+		, StorageName = "%LocalDataProjDir%/batch_log/components.txt", StorageType = "str"
+		, Descr = "The components of the variant for batch/UpdateAll.cmd, one per line: the name, whether it needs the chains and legs (WithPT), and whether it needs the car caches (DirectCar); then Merged when Merge is on or a merge variant is given, also with one component, so that every variant has its final table in a Merged folder.";
+		parameter<string> Variants              := asList(ModelParameters/MergeVariants/name, '\n') + '\n'
+		, StorageName = "%LocalDataProjDir%/batch_log/variants.txt", StorageType = "str"
+		, Descr = "The names of the merge variants (ModelParameters/MergeVariants), one per line, which batch/UpdateAll.cmd -variant all makes one after the other.";
+		// Report and Components write no metadata file beside them: the global ExportSettings/MetaInfo reads settings that a wrong setting makes
+		// fail with an IntegrityCheck, before Report can say what is wrong. A local MetaInfo without Contents writes none (GeoDMS,
+		// AbstrStorageManager.cpp, ExportMetaInfoToFileImpl).
+		container ExportSettings { container MetaInfo; }
+
+		parameter<string> PT_CheckBlocks        := = ModelParameters/Impl/IsOD ? quote('PASS: an OD pair spreads the stops that its origin reaches over blocks of at most ' + string(ModelParameters/Advanced/MaxStopBlockSize) + ' stops.')
+		                                           : ModelParameters/Impl/PT_Chains_OriginStops ? quote('PASS: a run with PT_Chains_OriginStopsOnly spreads the stops that its origins reach over blocks of at most ' + string(ModelParameters/Advanced/MaxStopBlockSize) + ' stops.')
+		                                           : 'PT_CheckBlocks_All'
+		, Descr = "How the stops are spread over the stop blocks; it always passes, because the blocks of the whole model grow when the stops do not fit, and an OD pair, like a run with PT_Chains_OriginStopsOnly, takes as many blocks as the stops of its origins need, without calculating them.";
+		parameter<string> PT_CheckBlocks_All    := 'PASS: the ' + string(#/NetworkSetup/PublicTransport_Prep/Impl/BlockSelections) + ' stops are spread over ' + string(ModelParameters/Advanced/NumberOfStopBlocks) + ' blocks of at most ' + string(/NetworkSetup/PublicTransport_Prep/Impl/StopBlockSize) + ' stops'
+		                                           + (/NetworkSetup/PublicTransport_Prep/Impl/StopBlockSize > ModelParameters/Advanced/MaxStopBlockSize ? ', more than MaxStopBlockSize (' + string(ModelParameters/Advanced/MaxStopBlockSize) + '), so a block needs more memory than usual.' : '.')
+		, Descr = "How the stops of the whole model are spread over the stop blocks; the blocks grow beyond MaxStopBlockSize when the stops do not fit (PublicTransport_Prep/impl/StopBlockSize).";
+		parameter<string> PT_CheckPrices        := all(NetworkSetup/PublicTransport_Prep/Impl/OD_R/Impl/Price_IntegrityCheck) && all(/NetworkSetup/PublicTransport_Prep/Impl/OD_L/NS_Station_Price_IntegrityCheck)  ? 'PASS: all links have a valid price (or no prices are needed)' : 'FAIL: you need to check the prices (or turn of prices)', Descr = "Does every public transport ride have a valid price when the settings need prices? It runs after the network is built; the unpriced combinations are in NetworkSetup/PublicTransport_Prep/Impl/OD_R/impl/Unpriced/UniqueCombos.";
+		parameter<string> PT_CheckPriceCoverage := SourceData/Infrastructure/OVprijzen/PriceCoverage/Status_gated
+													, Descr = "Quick check to run before the chain step for every new feed or fare year: does the fare table cover all combinations of mode and agency in the feed, with plausible prices?";
+		parameter<string> Check_OriginBlocks    := ModelParameters/Advanced/NumberOfOrgBlocks * ModelParameters/Advanced/MaxOrgBlockSize >= #/NetworkSetup/Impl/OrgBlockSelections
+		                                           ? 'PASS: block numbers and size are adequate.'
+		                                           : 'FAIL: you need more or larger blocks to accomodate all origins. It needs to be at least '+string(#/NetworkSetup/Impl/OrgBlockSelections )+' and now it is '+string(ModelParameters/Advanced/MaxOrgBlockSize)+' * '+string(ModelParameters/Advanced/NumberOfOrgBlocks)+' = '+string(uint64(ModelParameters/Advanced/MaxOrgBlockSize) * uint64(ModelParameters/Advanced/NumberOfOrgBlocks))+'', Descr = "Do all origins fit in the origin blocks (MaxOrgBlockSize x NumberOfOrgBlocks)? If not, make the blocks larger or more numerous.";
+	}
+
+	container MakeUnlinkedData
+	:	Descr = "The preparation steps, in order: each step writes caches that the runs read back."
+	{
+		container Step1_Sources
+		:	Descr = "Once per edition of the source data: the OSM network and the GTFS cache. The TomTom caches are source data in NetworkModel_PrivDir (SourceData/Infrastructure/TomTom/CacheDir)."
+		{
+			parameter<String> OSM_Network := 'Ready' , ExplicitSuppliers = "/SourceData/Infrastructure/OSM/Make_Final_Network", Descr = "Makes the OSM network cache, for walking and for cycling over OSM.";
+			parameter<String> GTFS_Feed   := 'Ready' , ExplicitSuppliers = "/SourceData/Infrastructure/GTFS/LoadFeeds/Write_All", Descr = "Makes the GTFS cache of the feed of the analysis moment.";
+		}
+
+		container Step2_PrePostTransport
+		:	Descr = "The pre- and post-transport connections as a parquet cache per base set in IntermediateResults, which the runs read with ModelParameters/Advanced/PrePostTransportDecoupled; Generate_All writes the base sets without a cache, and nothing without that switch."
+		{
+			parameter<String> Generate_All       := 'Ready' , ExplicitSuppliers = "/NetworkSetup/PublicTransport_Prep/Write_PrePostTransport"
+			,	Descr = "Writes all base sets without a cache at once, as batch/UpdateAll.cmd legs does: the three below, and Stops2Dest_Walking when origins and destinations differ.";
+			parameter<String> Org2Stops_Walking  := 'Ready' , ExplicitSuppliers = "/NetworkSetup/PublicTransport_Prep/PrePostTransport/Org2Stops_Walking/WriteDone"
+			,	Descr = "Writes walking from every origin to every stop, over OSM.";
+			parameter<String> Org2Stops_Cycling  := 'Ready' , ExplicitSuppliers = "/NetworkSetup/PublicTransport_Prep/PrePostTransport/Org2Stops_Cycling/WriteDone"
+			,	Descr = "Writes cycling from every origin to every stop, over the network of ModelParameters/Advanced/CyclingNetwork.";
+			parameter<String> Stops2Dest_Cycling := 'Ready' , ExplicitSuppliers = "/NetworkSetup/PublicTransport_Prep/PrePostTransport/Stops2Dest_Cycling/WriteDone"
+			,	Descr = "Writes cycling from every stop to every destination; a cache of its own, because the Fietsersbond network has one-way cycle paths.";
+		}
+
+		container Step3_PT_Chains
+		:	Descr = "The chain cache of the part of the day: a cache per stop block in %LocalDataProjDir%/IntermediateResults/PT_Chains_<date>_<window>_<hash>, the same as batch/UpdateAll.cmd chains makes."
+		{
+			parameter<String> Check_Blocks        := /ChecksBeforeRunning/PT_CheckBlocks, Descr = "How are the stops spread over the stop blocks?";
+			parameter<String> Check_PriceCoverage := /ChecksBeforeRunning/PT_CheckPriceCoverage, Descr = "Does the fare table cover all combinations of mode and agency in the feed? It takes seconds; run it before the chains.";
+			parameter<String> BlocksWritten       := string(/NetworkSetup/PublicTransport_Prep/PT_Chains_Blocks/NrWritten) + ' of ' + string(/NetworkSetup/PublicTransport_Prep/PT_Chains_Blocks/NrBlocks) + ' stop blocks have a cache'
+			,	Descr = "How many blocks of the chain cache with the current signature exist already.";
+			parameter<String> Generate_ToDo       := 'Ready', ExplicitSuppliers = "=AsList(/NetworkSetup/PublicTransport_Prep/PT_Chains_Blocks/ToDo/Item, ';')"
+			,	Descr = "Calculates and writes the blocks without a cache in one process; batch/UpdateAll.cmd chains does it in portions, each in its own GeoDmsRun, so that memory is freed in between.";
+			container         PerBlock            := for_each_ne(/NetworkSetup/PublicTransport_Prep/impl/BlockDomain/name, 'WriteBlock_T(' + quote(/NetworkSetup/PublicTransport_Prep/impl/BlockDomain/name) + ')')
+			,	Descr = "Per stop block: Write calculates and writes the cache of that block, for example to try one block; for an OD pair with the parts of its chains.";
+
+			Template WriteBlock_T
+			{
+				parameter<string> BlockName;
+				///
+				parameter<String> Write := 'Ready', ExplicitSuppliers = "=(ModelParameters/Impl/IsOD ? '/NetworkSetup/PublicTransport_Prep/OD_Chains/PerBlock/' : '/NetworkSetup/PublicTransport_Prep/ChainGeneration_PerBlock/') + BlockName + '/Write'";
+			}
+		}
+
+		container Step4_DirectCar
+		:	Descr = "Only for the component Car: per departure moment the travel times and distances of the direct car trip between all origins and destinations."
+		{
+			parameter<string> Moments      := /ModelParameters/Impl/CarTimeDependent ? AsList('TD' + /ModelParameters/Impl/MeasureMoments/TemplatableTextShrt, ' ') : /ModelParameters/Impl/Car_CongestionMoment_ForDirect
+			,	StorageName = "%LocalDataProjDir%/batch_log/car_moments.txt", StorageType = "str"
+			,	Descr = "The moments whose car cache the model reads; batch/UpdateAll.cmd cars makes these when it is given no moments.";
+			parameter<string> Writers      := '/NetworkSetup/PublicTransport_Prep/Direct/CarPerMoment/' + replace(Moments, ' ', '/Write_Car;/NetworkSetup/PublicTransport_Prep/Direct/CarPerMoment/') + '/Write_Car', Descr = "The writers of the car caches of Moments, separated by semicolons.";
+			parameter<String> Generate_All := 'Ready', ExplicitSuppliers = "=/ModelParameters/Impl/AllowDirectCar ? Writers : ''"
+			,	Descr = "Makes the car caches of all Moments, in one process; batch/UpdateAll.cmd cars makes them one by one.";
+		}
+	}
+
+	#include<ModelParameters.dms>
+	#include<units.dms>
+	#include<Geography.dms>
+	#include<Classifications.dms>
+	#include<SourceData.dms>
+	#include<NetworkSetup.dms>
+	#include<Templates.dms>
+	#include<Output.dms>
+	#include<ExportSettings.dms>
+	#include<ConfigSettings.dms>
+	#include<RegressionTest.dms>
+}

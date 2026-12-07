@@ -1,0 +1,33 @@
+unit<uint32> Huisartsenposten 
+:	StorageName     = "%NetworkModel_Dir%/Voorzieningen/Huisartsenposten/huisartsenposten_nov2020.shp"
+,	StorageType     = "gdal.vect"
+,	StorageReadOnly = "True"
+,	Descr           = "The GP practices of November 2020, not the out-of-hours posts that the name suggests; HeeftHuisartsenposten makes one point per cell of Advanced/Dest_location_scale that holds a practice, as a destination set."
+,	Source          = "ZorgkaartNederland (zorgkaartnederland.nl), the GP practices scraped on 20 and 21 November 2020; a few points from the BAG of July 2019 (column Oorsprong_)"
+{
+	attribute<rdc>    geometry;
+	attribute<rdc>    point                     := geometry;
+	attribute<string> name                      := string(OBJECTID);
+	attribute<uint32> nr_huisartsenposten       := const(1,.);
+	attribute<RegionUnit_Buurt> buurt_rel := point_in_polygon(geometry, RegionUnit_Buurt/Geometry);
+	attribute<string> buurtcode                 := RegionUnit_Buurt/statcode[buurt_rel];
+	attribute<string> buurtnaam                 := RegionUnit_Buurt/statnaam[buurt_rel];
+	
+	unit<spoint>      domain                    := ='rdc_'+Gridsize;
+	
+	attribute<domain> domain_rel                := geometry[domain];
+	attribute<uint32> Count_per_domain (domain) := count(objectid[uint32], domain_rel);
+	attribute<uint32> Count_IsPositive (domain) := Count_per_domain > 0 ? Count_per_domain : (0/0);
+	
+	parameter<string> Gridsize                  := ModelParameters/Advanced/Dest_location_scale;
+	
+	unit<uint32> HeeftHuisartsenposten := select_with_attr_by_org_rel(.,Count_IsPositive > 0)
+	{
+		attribute<rdc>    geometry            := domain/point[org_rel];
+		attribute<uint32> identificatie       := id(.);
+		attribute<string> id_name             := 'dest' + string(identificatie);
+		attribute<string> label               := id_name;
+		attribute<string> name                := id_name;
+		attribute<uint32> nr_huisartsenposten := Count_per_domain;
+	} 
+}	
