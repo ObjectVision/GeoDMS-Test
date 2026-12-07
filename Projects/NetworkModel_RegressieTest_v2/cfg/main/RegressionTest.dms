@@ -1,9 +1,9 @@
 // RegressionTest.dms: the items that the regression test of GeoDMS-Test requests next to the model (batch/full.py, test t406): the
-// pointer to the output folder that an output step writes, and the measurement of the OD pairs of every output. The steps of the
+// pointer to the output folder that an output step writes, and the measurement of the OD pairs, travel times and prices of every output. The steps of the
 // test are the items of MakeUnlinkedData and of NetworkSetup/GenerateOutput, each in a GeoDmsRun of its own.
 
 container t406_NetworkModel
-:	Descr = "The items of the test: Write_OutputDir, which an output step writes next to its output, and result_json, the measurement of the test: per component and merge the rows and the unique OD pairs of its counts files, and the size of the run."
+:	Descr = "The items of the test: Write_OutputDir, which an output step writes next to its output, and result_json, the measurement of the test: per component and merge the rows and the unique OD pairs of its counts files and the travel times and prices of its output files, and the size of the run."
 {
 	parameter<string> TempDir                 := '%LocalDataDir%/Regression/log';
 	parameter<string> results_folder_filename := TempDir + '/results_folder.txt';
@@ -29,8 +29,56 @@ container t406_NetworkModel
 		];
 	}
 
+	// The travel times and prices in the output files themselves, as t405 measures them: per output the count, mean, minimum and maximum of
+	// the travel time and the mean price, over all its files PerBlock/tt_<moment>_<n>of<N>.parquet. The departure moments of an output are
+	// those in the header of its od_tellingen.csv (alle for WW and CC); the candidates are all moments of the part of the day and alle.
+	unit<uint32> MomentCand := range(uint32, 0, uint32(#/ModelParameters/Impl/PartOfDay_Moments) + 1)
+	,	Descr = "The candidate moments in the file names: every departure moment of the part of the day, and alle (ModelParameters/Impl/TimeInvariant_FileMoment) for a component that does not depend on it."
+	{
+		attribute<string> name := id(.) < uint32(#/ModelParameters/Impl/PartOfDay_Moments)
+			? /ModelParameters/Impl/PartOfDay_Moments/Shrt[value(id(.), /ModelParameters/Impl/PartOfDay_Moments)]
+			: /ModelParameters/Impl/TimeInvariant_FileMoment;
+	}
+	unit<uint32> Blocks := range(uint32, 0, /ModelParameters/Advanced/NumberOfOrgBlocks_All)
+	,	Descr = "The origin blocks of the output, with their part of the file name as NetworkSetup/impl/OrgBlockDomain/FileName spells it."
+	{
+		attribute<string> FileName := string(id(.) + 1) + 'of' + string(#.);
+	}
+
+	Template TT_File_T
+	:	Descr = "The travel times of one output file without a price column (WW, CC and Car, ComponentMerge/Read*_T)."
+	{
+		parameter<string> FileName;
+		///
+		unit<uint32> domain : StorageName = "=FileName", StorageType = "gdal.vect", StorageReadOnly = "true"
+		{
+			attribute<float64> Traveltime;
+		}
+		parameter<uint64>  Count    := uint64(#domain);
+		parameter<float64> TT_Sum   := sum(domain/Traveltime);
+		parameter<float64> TT_Min   := min(domain/Traveltime);
+		parameter<float64> TT_Max   := max(domain/Traveltime);
+		parameter<float64> PriceSum := 0d;
+	}
+	Template TT_PriceFile_T
+	:	Descr = "The travel times and prices of one output file with a price column (the public transport components and the merges)."
+	{
+		parameter<string> FileName;
+		///
+		unit<uint32> domain : StorageName = "=FileName", StorageType = "gdal.vect", StorageReadOnly = "true"
+		{
+			attribute<float64> Traveltime;
+			attribute<float64> Price;
+		}
+		parameter<uint64>  Count    := uint64(#domain);
+		parameter<float64> TT_Sum   := sum(domain/Traveltime);
+		parameter<float64> TT_Min   := min(domain/Traveltime);
+		parameter<float64> TT_Max   := max(domain/Traveltime);
+		parameter<float64> PriceSum := sum(domain/Price);
+	}
+
 	Template Counts_T
-	:	Descr = "The counts of the output of one step: its folder from the pointer file, the rows per kind of od_tellingen.csv and the unique pairs per group of unieke_od_tellingen.csv, and the lines of the measurement."
+	:	Descr = "The counts of the output of one step: its folder from the pointer file, the rows per kind of od_tellingen.csv and the unique pairs per group of unieke_od_tellingen.csv, the travel times and prices of its files, and the lines of the measurement."
 	{
 		parameter<string> Name;
 		///
@@ -53,10 +101,34 @@ container t406_NetworkModel
 		parameter<uint64> Rows     := rjoin('alle', Rows_Key, Rows_Total), Descr = "The rows of the output, over all kinds of option and departure moments.";
 		parameter<uint64> Pairs    := rjoin('alle', Pairs_Key, Pairs_Total), Descr = "The unique OD pairs with at least one option, over all departure moments.";
 		parameter<uint64> Pairs_PT := rjoin('OV-keten', Pairs_Key, Pairs_Total), Descr = "The unique OD pairs with a public transport chain, over all departure moments.";
+		// The files of the output: its departure moments from the header of od_tellingen.csv, times the origin blocks.
+		parameter<bool>   HasPrice  := Name != 'WW' && Name != 'CC' && Name != 'Car', Descr = "Does the output have a price column? WW, CC and Car do not: the merge computes their price (ComponentMerge/Read*_T).";
+		parameter<bool>   InMinutes := substr(Name, 0, 6) == 'Merge_', Descr = "A merge writes its travel times in minutes, a component in whole seconds (ComponentMerge, format tag -m6).";
+		unit<uint32> Moments := select_with_attr_by_cond(/t406_NetworkModel/MomentCand, strcount(Rows_Header, ';' + /t406_NetworkModel/MomentCand/name + ';') > 0)
+		,	Descr = "The departure moments in the header of od_tellingen.csv.";
+		unit<uint32> Files := combine(Moments, /t406_NetworkModel/Blocks)
+		{
+			attribute<string> Path     := Dir + '/PerBlock/tt_' + Moments/name[first_rel] + '_' + /t406_NetworkModel/Blocks/FileName[second_rel] + '.parquet';
+			attribute<string> TemplateName := const(HasPrice ? 'TT_PriceFile_T' : 'TT_File_T', .);
+		}
+		container         PerFile := for_each_ne('F' + string(id(Files)), Files/TemplateName + '(' + quote(Files/Path) + ')');
+		parameter<uint64>  TT_Count   := ='add(' + AsItemList('PerFile/F' + string(id(Files)) + '/Count') + ')', Descr = "The rows over all files of the output; equal to Rows when every file was read.";
+		parameter<float64> TT_Factor  := InMinutes ? 1d : 1d / 60d;
+		parameter<float64> TT_Mean    := ='add(' + AsItemList('PerFile/F' + string(id(Files)) + '/TT_Sum') + ') / float64(TT_Count) * TT_Factor', Descr = "The mean travel time in minutes.";
+		parameter<float64> TT_Min     := ='min_elem(' + AsItemList('PerFile/F' + string(id(Files)) + '/TT_Min') + ') * TT_Factor', Descr = "The shortest travel time in minutes.";
+		parameter<float64> TT_Max     := ='max_elem(' + AsItemList('PerFile/F' + string(id(Files)) + '/TT_Max') + ') * TT_Factor', Descr = "The longest travel time in minutes.";
+		parameter<float64> Price_Mean := ='add(' + AsItemList('PerFile/F' + string(id(Files)) + '/PriceSum') + ') / float64(TT_Count)', Descr = "The mean price in euro; only measured for an output with a price column.";
+		parameter<bool>    FilesMatch := TT_Count == Rows, Descr = "Do the files hold as many rows as od_tellingen.csv counts? FALSE when a file is missing or the counts are wrong.";
+
 		parameter<string> Json     :=
 			  '{"name":"' + Name + ' rows","unit":"rows","value":' + string(Rows) + '}'
 			+ ',{"name":"' + Name + ' unique pairs","unit":"pairs","value":' + string(Pairs) + '}'
 			+ ',{"name":"' + Name + ' unique pairs with a public transport chain","unit":"pairs","value":' + string(Pairs_PT) + '}'
+			+ ',{"name":"' + Name + ' count_tt","unit":"rows","value":' + string(TT_Count) + '}'
+			+ ',{"name":"' + Name + ' mean_tt","unit":"min","value":' + string(TT_Mean) + '}'
+			+ ',{"name":"' + Name + ' min_tt","unit":"min","value":' + string(TT_Min) + '}'
+			+ ',{"name":"' + Name + ' max_tt","unit":"min","value":' + string(TT_Max) + '}'
+			+ (HasPrice ? ',{"name":"' + Name + ' mean_price","unit":"euro","value":' + string(Price_Mean) + '}' : '')
 		,	Descr = "The metrics of this output for the measurement.";
 	}
 
@@ -64,6 +136,8 @@ container t406_NetworkModel
 	attribute<string> Json  (Outputs) := ='union_data(Outputs, ' + AsItemList('Per_Output/' + Outputs/name + '/Json') + ')';
 	attribute<uint64> Pairs (Outputs) := ='union_data(Outputs, ' + AsItemList('Per_Output/' + Outputs/name + '/Pairs') + ')';
 	parameter<uint32> NrEmpty         := sum_uint32(Pairs == 0u64), Descr = "The number of outputs without any OD pair; 0 when every component and merge has counts.";
+	attribute<bool>   FilesMatch (Outputs) := ='union_data(Outputs, ' + AsItemList('Per_Output/' + Outputs/name + '/FilesMatch') + ')';
+	parameter<uint32> NrFilesMismatch     := sum_uint32(not(FilesMatch)), Descr = "The number of outputs whose files hold another number of rows than their od_tellingen.csv; 0 when every file was read.";
 
 	parameter<string> Size_Json :=
 		  '{"name":"Origins","unit":"areas","value":' + string(/ModelParameters/Impl/NrOrgs_All) + '}'
@@ -73,12 +147,13 @@ container t406_NetworkModel
 		+ ',{"name":"Stops that the origins reach","unit":"stops","value":' + string(/NetworkSetup/PublicTransport_Prep/OD_Stops/NrVStops) + '}'
 		+ ',{"name":"Stop blocks","unit":"blocks","value":' + string(/NetworkSetup/PublicTransport_Prep/impl/NrStopBlocks) + '}'
 		+ ',{"name":"Outputs without OD pairs","unit":"outputs","value":' + string(NrEmpty) + '}'
+		+ ',{"name":"Outputs whose files differ from their counts","unit":"outputs","value":' + string(NrFilesMismatch) + '}'
 	,	Descr = "The size of the run: the origins and destinations, the stops of the timetable and those that the origins reach, the stop blocks of the chain step, and the outputs without OD pairs.";
 
 	parameter<string> result_json :=
 		  '{"schema":2,"test":"t406","kind":"reference_comparison"'
 		+ ',"title":"Network model: six components and seven merges for the areas of one province"'
-		+ ',"compared":"rows and unique OD pairs per component and merge, and the size of the run, for the Wijk areas of ' + expand(., '%Test_Province%') + ' with ' + expand(., '%Test_NrMoments%') + ' departure moments"'
+		+ ',"compared":"rows, unique OD pairs, travel times and prices per component and merge, and the size of the run, for the Wijk areas of ' + expand(., '%Test_Province%') + ' with ' + expand(., '%Test_NrMoments%') + ' departure moments"'
 		+ ',"reference":{"source":"reference-file","compare":"scalar","path":"references.json:t406"}'
 		+ ',"metrics":[' + Size_Json + ',' + AsList(Json, ',') + ']}'
 	,	StorageType = "str"

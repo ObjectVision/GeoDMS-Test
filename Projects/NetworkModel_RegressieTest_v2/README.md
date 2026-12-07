@@ -43,7 +43,9 @@ An output step requests `/t406_NetworkModel/Write_OutputDir` first, which writes
 
 ## The measurement
 
-`t406_8` writes `t406_8_NetworkModel_Results.result.json` (schema 2, kind `reference_comparison`) with these metrics: the number of origins, destinations, origin blocks, stops in the timetable, stops that the origins reach and stop blocks, and for each of the thirteen outputs the number of rows, of unique OD pairs and of unique OD pairs with a public transport chain, over all departure moments. The last metric of the size is the number of outputs without any OD pair, which is 0 when every component and every merge has counts. The reference values are pending until `capture_references.py` records them from a run that has been checked.
+`t406_8` writes `t406_8_NetworkModel_Results.result.json` (schema 2, kind `reference_comparison`) with these metrics: the number of origins, destinations, origin blocks, stops in the timetable, stops that the origins reach and stop blocks, and for each of the thirteen outputs the number of rows, of unique OD pairs and of unique OD pairs with a public transport chain, over all departure moments. The last two metrics of the size are the number of outputs without any OD pair and the number of outputs whose files hold another number of rows than their `od_tellingen.csv`; both are 0 when every component and every merge has counts and every file was read.
+
+Next to the counts, the measurement reads the output files themselves (`PerBlock/tt_<moment>_<n>of<N>.parquet`), as t405 does: per output the number of rows (`count_tt`), the mean, shortest and longest travel time in minutes (`mean_tt`, `min_tt`, `max_tt`) and, for the outputs with a price column, the mean price in euro (`mean_price`). WW, CC and Car have no price column, because the merge computes their price. A component writes its times in whole seconds and a merge in minutes; the measurement converts both to minutes. The departure moments of an output are those in the header of its `od_tellingen.csv` (`alle` for WW and CC). The reference values were recorded from the checked run of 7 December 2026 on 20.31.0.m (epoch 20.29.0).
 
 ## What the steps cost
 
