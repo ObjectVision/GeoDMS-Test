@@ -500,7 +500,7 @@ def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression
     # GEODMS_Overridable_Test_NrMoments (default Utrecht and 4). The source data has folders of its own, which GEODMS_Overridable_NetworkModel_Dir
     # and GEODMS_Overridable_NetworkModel_PrivDir in the environment of the harness replace; t405 keeps its data. A full run leaves t406 out:
     # it runs only with -tests t406 (_ON_DEMAND_TESTS).
-    _NETWORKMODEL_MIN_VERSION = (20, 28, 0)
+    _NETWORKMODEL_MIN_VERSION = (20, 29, 0)
     if not _vm or tuple(int(g) for g in _vm.groups()) >= _NETWORKMODEL_MIN_VERSION:
         _nm_keys = ("GEODMS_Overridable_NetworkModel_Dir", "GEODMS_Overridable_NetworkModel_PrivDir", "GEODMS_DIRECTORIES_LOCALDATAPROJDIR",
                     "GEODMS_Overridable_Test_Province", "GEODMS_Overridable_Test_NrMoments", "GEODMS_Overridable_RunComponent", "GEODMS_Overridable_Variant")
@@ -508,8 +508,8 @@ def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression
         _nm_alt = local_machine_parameters["RegressionTestsAltSourceDataDir"]
         _nm_projdir = f"{local_machine_parameters["LocalDataDirRegression"]}/NetworkModel_RegressieTest_v2"
         _nm_cfg = f"{regression_test_paths["projectsDir"]}/NetworkModel_RegressieTest_v2/cfg/main.dms"
-        regression_test_paths["GEODMS_Overridable_NetworkModel_Dir"]     = os.environ.get("GEODMS_Overridable_NetworkModel_Dir", f"{_nm_alt}/NetworkModel_v2")
-        regression_test_paths["GEODMS_Overridable_NetworkModel_PrivDir"] = os.environ.get("GEODMS_Overridable_NetworkModel_PrivDir", f"{_nm_alt}/NetworkModel_v2_Priv")
+        regression_test_paths["GEODMS_Overridable_NetworkModel_Dir"]     = os.environ.get("GEODMS_Overridable_NetworkModel_Dir", f"{_nm_alt}/NetworkModel")
+        regression_test_paths["GEODMS_Overridable_NetworkModel_PrivDir"] = os.environ.get("GEODMS_Overridable_NetworkModel_PrivDir", f"{_nm_alt}/NetworkModel_priv")
         regression_test_paths["GEODMS_Overridable_Test_Province"]         = os.environ.get("GEODMS_Overridable_Test_Province", "Utrecht")
         regression_test_paths["GEODMS_Overridable_Test_NrMoments"]        = os.environ.get("GEODMS_Overridable_Test_NrMoments", "4")
         regression_test_paths["GEODMS_DIRECTORIES_LOCALDATAPROJDIR"]      = _nm_projdir
