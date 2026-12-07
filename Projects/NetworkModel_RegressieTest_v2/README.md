@@ -2,7 +2,7 @@
 
 The configuration of a network model for accessibility, with the settings of a regression test. The model calculates, for every pair of an origin and a destination area and for every departure moment, the options by walking, cycling, car and public transport (chains of a leg to a stop, a ride on the timetable, and a leg from a stop), and merges the options of several components. The test runs the whole production flow for the Wijk areas of one province, so that the run takes less than an hour and a build of GeoDMS can be compared with a previous build step by step.
 
-The test is on request: it runs only with `-tests t406` (see `_ON_DEMAND_TESTS` in `batch/full.py`) and needs source data that is not in this repository (see Source data).
+The test is part of a full run since its first green run on the test machine, OVSRV05, on 7 December 2026; its references in `batch/generic/references.json` come from that run. It needs source data that is not in this repository (see Source data).
 
 ## What differs from the model
 
@@ -68,6 +68,8 @@ Measured once with GeoDMS 20.31.0.m on a machine with 32 logical processors and 
 | All rows | 2,778 (46.3 minutes) | 24.1 |
 
 The car caches (`t406_4`) take 57 percent of the time, and they grow with the number of departure moments. With `Test_NrMoments` 3 instead of 4 the total is expected to be about 40 minutes (derived from the time of the car step per moment, not measured). The street network (`t406_1_1`) needs the most memory. The time limits of the rows in `TEST_TIMEOUTS` (`batch/generic/profiler.py`) are five times the measured times.
+
+On OVSRV05 (64 GB of memory) the same run took 2,955 seconds (49.3 minutes) with GeoDMS 20.31.0.m on 7 December 2026, the car caches 1,923 of them, and gave the same 46 values as the run above.
 
 ## Source data
 

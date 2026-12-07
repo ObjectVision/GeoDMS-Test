@@ -251,10 +251,10 @@ def get_regression_test_paths(local_machine_parameters:dict) -> dict:
     return regression_test_paths
 
 # Tests that a full run leaves out: they run only when a -tests filter names them, as in
-# '-tests t406' or '-tests t406_4', and not with '-tests t40'. t406 stays on request until it has
-# run green on the test machine with its source data in place. t643 left this list after its first
-# green run on OVSRV05 (7 December 2026).
-_ON_DEMAND_TESTS = ("t406",)
+# '-tests t406' or '-tests t406_4', and not with '-tests t40'. A new test whose source data is not yet on
+# the test machine goes here until it has run green there. t643 and t406 left this list after their
+# first green run on OVSRV05 (7 December 2026).
+_ON_DEMAND_TESTS = ()
 
 def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression_test_paths:dict, result_paths:dict, version:str, MT1:str, MT2:str, MT3:str, SP:str="") -> list:
     exps = []
@@ -498,8 +498,7 @@ def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression
     # binds a file it reads when it loads the config. The province and the number of departure moments are settings of the config
     # (Test_Province, Test_NrMoments), taken from the environment of the harness, GEODMS_Overridable_Test_Province and
     # GEODMS_Overridable_Test_NrMoments (default Utrecht and 4). The source data has folders of its own, which GEODMS_Overridable_NetworkModel_Dir
-    # and GEODMS_Overridable_NetworkModel_PrivDir in the environment of the harness replace; t405 keeps its data. A full run leaves t406 out:
-    # it runs only with -tests t406 (_ON_DEMAND_TESTS).
+    # and GEODMS_Overridable_NetworkModel_PrivDir in the environment of the harness replace; t405 keeps its data.
     _NETWORKMODEL_MIN_VERSION = (20, 29, 0)
     if not _vm or tuple(int(g) for g in _vm.groups()) >= _NETWORKMODEL_MIN_VERSION:
         _nm_keys = ("GEODMS_Overridable_NetworkModel_Dir", "GEODMS_Overridable_NetworkModel_PrivDir", "GEODMS_DIRECTORIES_LOCALDATAPROJDIR",
