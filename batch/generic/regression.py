@@ -45,10 +45,10 @@ _HEAVY_L_SKIP_NOTE = {
 # Tests that full.py only adds from some GeoDMS version on, because their config demands it.
 # Mirrored here (keep in sync with full.py) so the report can explain the empty older cells.
 _MIN_VERSION_NOTE = {
-    "t406": ((20, 29, 0), "not run on this build: the MMD stores of the network model source data have the form of GeoDMS 20.29 (data files with the extension .mmddata), which older builds cannot read"),
-    "t407": ((20, 29, 0), "not run on this build: the MMD stores of the network model source data have the form of GeoDMS 20.29 (data files with the extension .mmddata), which older builds cannot read"),
-    "t642": ((20, 29, 0), "not run on this build: the MMD stores of the RSopen v2026.12 source data have the form of GeoDMS 20.29 (data files with the extension .mmddata), which older builds cannot read"),
-    "t643": ((20, 29, 0), "not run on this build: the MMD stores of the RSopen v2026.12 source data have the form of GeoDMS 20.29 (data files with the extension .mmddata), which older builds cannot read"),
+    "t406": ((20, 28, 0), "not run on this build: the network model config demands GeoDMS 20.28 or newer (pareto_optimal_eps)"),
+    "t407": ((20, 28, 0), "not run on this build: the network model config demands GeoDMS 20.28 or newer (pareto_optimal_eps)"),
+    "t642": ((20, 24, 0), "not run on this build: the RSopen v2026.12 config demands GeoDMS 20.24 or newer"),
+    "t643": ((20, 24, 0), "not run on this build: the RSopen v2026.12 config demands GeoDMS 20.24 or newer"),
 }
 
 # The heavy tier (keep in sync with _HEAVY_TESTS in full.py): a round leaves these out unless it

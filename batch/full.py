@@ -458,18 +458,21 @@ def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression
     # StandAllocatieOntkoppeld and VariantDataOntkoppeld are TRUE, so 2050 reads the 2040 state from
     # its tifs. The 2026 source data (RSopen, RS_Landbouw, RSopen_Priv) has its own folder, so t641
     # keeps its 2025 data. Its MMD stores have the form of GeoDMS 20.29, data files with the
-    # extension .mmddata, which an older build cannot read (the config itself demands >= 20.24);
-    # builds before 20.29 leave these cells "not run".
+    # extension .mmddata (GeoDMS #1349), which an older build cannot read; a build from 20.24 (the
+    # config demands it) to 20.28 reads RSopen_v2026H2_pre2029 instead, the same files under their
+    # old names, which batch/make_pre2029_data.py makes with hard links.
     # t642 is the small sibling: the same chain and measurement for the province of Noord-Holland
     # (ModelParameters/StudyArea via GEODMS_Overridable_Test_StudyArea), in its own project folder,
     # so that it fits in every round; t643 is the national test of the heavy tier (-heavy).
-    _RSOPEN_2026_MIN_VERSION = (20, 29, 0)
+    _RSOPEN_2026_MIN_VERSION = (20, 24, 0)
+    # GeoDMS #1349: builds before 20.29 read the copy of the source data with the old MMD file names.
+    _MMD_DATA_SUFFIX = "_pre2029" if _vm and tuple(int(g) for g in _vm.groups()) < (20, 29, 0) else ""
 
     def _rsopen_2026_chain(test, projdir_name, study_area):
         keys = ("GEODMS_Overridable_RSo_DataDir", "GEODMS_Overridable_RS_Lb_DataDir", "GEODMS_Overridable_PrivDataDir",
                 "GEODMS_Overridable_Test_StudyArea", "GEODMS_Overridable_Test_Id", "GEODMS_DIRECTORIES_LOCALDATAPROJDIR", "StandAllocatieOntkoppeld", "VariantDataOntkoppeld")
         saved = {k: regression_test_paths.get(k) for k in keys}
-        data = f"{local_machine_parameters["RegressionTestsAltSourceDataDir"]}/RSopen_v2026H2"
+        data = f"{local_machine_parameters["RegressionTestsAltSourceDataDir"]}/RSopen_v2026H2{_MMD_DATA_SUFFIX}"
         projdir = f"{local_machine_parameters["LocalDataDirRegression"]}/{projdir_name}"
         regression_test_paths["GEODMS_Overridable_RSo_DataDir"]      = f"{data}/RSopen"
         regression_test_paths["GEODMS_Overridable_RS_Lb_DataDir"]    = f"{data}/RS_Landbouw"
@@ -516,7 +519,8 @@ def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression
     # GEODMS_Overridable_Test_NrMoments (default Utrecht and 4). The source data has folders of its own, which GEODMS_Overridable_NetworkModel_Dir
     # and GEODMS_Overridable_NetworkModel_PrivDir in the environment of the harness replace; t405 keeps its data.
     # t407 is the same chain with 1 departure moment, in a project folder of its own (Test_Id names the result file of the measurement).
-    _NETWORKMODEL_MIN_VERSION = (20, 29, 0)
+    # The config demands 20.28 (pareto_optimal_eps); before 20.29 the data comes from the _pre2029 copies (#1349).
+    _NETWORKMODEL_MIN_VERSION = (20, 28, 0)
     def _network_chain(test, projdir_name, nr_moments):
         _nm_keys = ("GEODMS_Overridable_NetworkModel_Dir", "GEODMS_Overridable_NetworkModel_PrivDir", "GEODMS_DIRECTORIES_LOCALDATAPROJDIR",
                     "GEODMS_Overridable_Test_Province", "GEODMS_Overridable_Test_NrMoments", "GEODMS_Overridable_RunComponent", "GEODMS_Overridable_Variant", "GEODMS_Overridable_Test_Id")
@@ -524,8 +528,8 @@ def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression
         _nm_alt = local_machine_parameters["RegressionTestsAltSourceDataDir"]
         _nm_projdir = f"{local_machine_parameters["LocalDataDirRegression"]}/{projdir_name}"
         _nm_cfg = f"{regression_test_paths["projectsDir"]}/NetworkModel_RegressieTest_v2/cfg/main.dms"
-        regression_test_paths["GEODMS_Overridable_NetworkModel_Dir"]     = os.environ.get("GEODMS_Overridable_NetworkModel_Dir", f"{_nm_alt}/NetworkModel")
-        regression_test_paths["GEODMS_Overridable_NetworkModel_PrivDir"] = os.environ.get("GEODMS_Overridable_NetworkModel_PrivDir", f"{_nm_alt}/NetworkModel_priv")
+        regression_test_paths["GEODMS_Overridable_NetworkModel_Dir"]     = os.environ.get("GEODMS_Overridable_NetworkModel_Dir", f"{_nm_alt}/NetworkModel{_MMD_DATA_SUFFIX}")
+        regression_test_paths["GEODMS_Overridable_NetworkModel_PrivDir"] = os.environ.get("GEODMS_Overridable_NetworkModel_PrivDir", f"{_nm_alt}/NetworkModel_priv{_MMD_DATA_SUFFIX}")
         regression_test_paths["GEODMS_Overridable_Test_Province"]         = os.environ.get("GEODMS_Overridable_Test_Province", "Utrecht")
         regression_test_paths["GEODMS_Overridable_Test_NrMoments"]        = nr_moments
         regression_test_paths["GEODMS_DIRECTORIES_LOCALDATAPROJDIR"]      = _nm_projdir

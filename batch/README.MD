@@ -61,6 +61,18 @@ Release build lands in `<repo>/bin/Release/x64`). Known machines:
   the t020 polygon data lives at `E:/SourceData/RuimteScanner/SD/RSOpen`
   (override with `GEODMS_Overridable_PolyDataDir` on other machines).
 
+# Source data for builds before 20.29
+
+The RSopen v2026.12 and network model source data (t642, t643, t406, t407) have
+the MMD file names of GeoDMS 20.29 (`.mmddata`, GeoDMS #1349). Builds 20.24 to
+20.28 read `_pre2029` copies with the old names, which full.py selects by
+version. Make them once per machine, and again after every new copy of the data:
+
+    python batch/make_pre2029_data.py D:/SourceData/RSopen_v2026H2 D:/SourceData/NetworkModel D:/SourceData/NetworkModel_priv
+
+The copies are hard links, so they cost no disk space. Never write into them:
+a hard link shares its content with the original.
+
 # Claude / agent sessions
 
 Project instructions for Claude Code live in the repo root `CLAUDE.md`
