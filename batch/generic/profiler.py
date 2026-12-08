@@ -369,6 +369,43 @@ TEST_TIMEOUTS = {
     "t611_Lus_demo_2023":                                  180,
     "t641_1_RSopen_MakeBaseData":                          5400,   # 90m cap (bench ~34m warm; ~57m from-scratch BaseData regen on .m)
     "t641_2_RSopen_Allocatie":                             10800,  # 3h cap (benchmark ~20m on .m; cap is a hang-guard. With the x2 linux factor -> 6h: a swap-bound .l run on a 128 GB host (~155 GB working set, RunAllLinuxTests) writes correct output but needs >2h -- it was tree-killed mid Y2040 with zero errors at the old cap)
+    # t407 (network model, one departure moment): five times the duration measured on 20.31.0.m (OVSRV05, 2026-12-08), rounded up to whole minutes, at least 2 minutes
+    "t407_1_1_NetworkModel_Sources_OSM":                   420,
+    "t407_1_2_NetworkModel_Sources_GTFS":                  1140,
+    "t407_2_NetworkModel_Legs":                            480,
+    "t407_3_NetworkModel_Chains":                          720,
+    "t407_4_NetworkModel_CarCaches":                       2460,
+    "t407_5_1_NetworkModel_Output_WW":                     360,
+    "t407_5_2_NetworkModel_Output_CC":                     180,
+    "t407_5_3_NetworkModel_Output_Car":                    120,
+    "t407_5_4_NetworkModel_Output_W_PT_W":                 120,
+    "t407_5_5_NetworkModel_Output_Crm_PT_W":               120,
+    "t407_5_6_NetworkModel_Output_Crm_PT_ovfC":            120,
+    "t407_6_1_NetworkModel_Merge_WW__W_PT_W":              120,
+    "t407_6_2_NetworkModel_Merge_WW__CC__W_PT_W__Crm_PT_W": 120,
+    "t407_6_3_NetworkModel_Merge_Auto":                    120,
+    "t407_6_4_NetworkModel_Merge_WW__W_PT_W__Car":         120,
+    "t407_6_5_NetworkModel_Merge_WW__CC__W_PT_W__Crm_PT_W__Car": 120,
+    "t407_6_6_NetworkModel_Merge_WW__CC__W_PT_W__Crm_PT_ovfC": 120,
+    "t407_6_7_NetworkModel_Merge_WW__CC__W_PT_W__Crm_PT_ovfC__Car": 120,
+    "t407_7_1_NetworkModel_MergeCounts_WW__W_PT_W":        120,
+    "t407_7_2_NetworkModel_MergeCounts_WW__CC__W_PT_W__Crm_PT_W": 120,
+    "t407_7_3_NetworkModel_MergeCounts_Auto":              120,
+    "t407_7_4_NetworkModel_MergeCounts_WW__W_PT_W__Car":   120,
+    "t407_7_5_NetworkModel_MergeCounts_WW__CC__W_PT_W__Crm_PT_W__Car": 120,
+    "t407_7_6_NetworkModel_MergeCounts_WW__CC__W_PT_W__Crm_PT_ovfC": 120,
+    "t407_7_7_NetworkModel_MergeCounts_WW__CC__W_PT_W__Crm_PT_ovfC__Car": 120,
+    "t407_8_NetworkModel_Results":                         120,
+    # t642 (RSopen v2026.12, Noord-Holland): five times the duration measured on 20.31.0.m (OVSRV05, 2026-12-08),
+    # rounded up to whole minutes, at least 2 minutes. Measured: 72, 131, 228, 90, 375, 310, 310 and 5 s (25 min in all).
+    "t642_1_RSopen_BaseData_Run1": 360,
+    "t642_1_RSopen_BaseData_Run2": 660,
+    "t642_1_RSopen_BaseData_Run3": 1140,
+    "t642_2_RSopen_VariantData_Run1": 480,
+    "t642_2_RSopen_VariantData_Run2": 1920,
+    "t642_3_RSopen_Allocatie_Y2040": 1560,
+    "t642_3_RSopen_Allocatie_Y2050": 1560,
+    "t642_4_RSopen_Uitkomsten": 120,
     # t643 (RSopen v2026.12, national), measured on a 128 GB host with 20.31.0.m in December 2026:
     # base data 3, 3 and 11 min, variant data 8 and 10 min, each allocation 22 min at a peak commit
     # of 250 GB, the measurement seconds. The caps are hang guards with room for a 64 GB host such as

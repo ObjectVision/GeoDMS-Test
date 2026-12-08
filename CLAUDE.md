@@ -24,6 +24,7 @@ across GeoDMS versions. Entry point: `batch/full.py`.
 - **`-linux-gui`** — also run the Qt GUI tests on `.l` (off by default; they pass now — the `.l` executable bundles its own Qt).
 - **`-no-gui`** — skip the GUI tests (t1630/t1640/t1642) on *any* flavour; for older builds whose GUI binary crashes.
 - **`-resume`** — continue an interrupted round: keep this round's intermediates instead of wiping them at round start. Same version only.
+- **`-heavy`** — also run the heavy tier (`_HEAVY_TESTS`: **t641** and **t643**, national RSopen, hours each and ~250 GB commit). **Off by default**, so a standard round stays short; run it e.g. monthly (`run_detached.ps1 -Heavy`). A `-tests` filter that names a heavy test runs it anyway. Their small siblings run every round: **t642** (RSopen v2026.12 for Noord-Holland) and **t407** (network model as t406 with 1 departure moment).
 - **`-all-versions`** — show every historical result folder as a report column, not just full releases.
 - **`-sp`** — run with `/SP` (PerformanceLogging, GeoDMS 20.16.0+). **Off by default**; turned on, GeoDMS writes per-operation cost and footprint plus the memory diagnostics (huge-alloc lines, live-memory census, end-of-run allocation histogram) to the log, and nothing here reads it (GeoDMS #1203).
 - `python full.py -h` is the authoritative option list; each help string says why the default is what it is.

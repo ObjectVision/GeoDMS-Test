@@ -256,6 +256,12 @@ def get_regression_test_paths(local_machine_parameters:dict) -> dict:
 # first green run on OVSRV05 (7 December 2026).
 _ON_DEMAND_TESTS = ()
 
+# The heavy tier: tests that take hours and most of a large machine, so that a standard round, which
+# should be short enough to run after every build, leaves them out. They run with -heavy (for instance
+# monthly) or when a -tests filter names them. Their small siblings run in every round: t642 (RSopen
+# v2026.12 for Noord-Holland) for t643 and t641. Keep in sync with _HEAVY_TIER_NOTE in regression.py.
+_HEAVY_TESTS = ("t641", "t643")
+
 def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression_test_paths:dict, result_paths:dict, version:str, MT1:str, MT2:str, MT3:str, SP:str="") -> list:
     exps = []
     # GeoDMS < 18.1.0 has no bare yx()/xy() point-literal syntax (added in v18.1.0,
@@ -454,43 +460,53 @@ def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression
     # keeps its 2025 data. Its MMD stores have the form of GeoDMS 20.29, data files with the
     # extension .mmddata, which an older build cannot read (the config itself demands >= 20.24);
     # builds before 20.29 leave these cells "not run".
+    # t642 is the small sibling: the same chain and measurement for the province of Noord-Holland
+    # (ModelParameters/StudyArea via GEODMS_Overridable_Test_StudyArea), in its own project folder,
+    # so that it fits in every round; t643 is the national test of the heavy tier (-heavy).
     _RSOPEN_2026_MIN_VERSION = (20, 29, 0)
-    if not _vm or tuple(int(g) for g in _vm.groups()) >= _RSOPEN_2026_MIN_VERSION:
-        _rs643_keys = ("GEODMS_Overridable_RSo_DataDir", "GEODMS_Overridable_RS_Lb_DataDir", "GEODMS_Overridable_PrivDataDir",
-                       "GEODMS_DIRECTORIES_LOCALDATAPROJDIR", "StandAllocatieOntkoppeld", "VariantDataOntkoppeld")
-        _rs643_saved = {k: regression_test_paths.get(k) for k in _rs643_keys}
-        _rs643_data = f"{local_machine_parameters["RegressionTestsAltSourceDataDir"]}/RSopen_v2026H2"
-        _rs643_projdir = f"{local_machine_parameters["LocalDataDirRegression"]}/RSopen_RegressieTest_v2026H2"
-        regression_test_paths["GEODMS_Overridable_RSo_DataDir"]      = f"{_rs643_data}/RSopen"
-        regression_test_paths["GEODMS_Overridable_RS_Lb_DataDir"]    = f"{_rs643_data}/RS_Landbouw"
-        regression_test_paths["GEODMS_Overridable_PrivDataDir"]      = f"{_rs643_data}/RSopen_Priv"
-        regression_test_paths["GEODMS_DIRECTORIES_LOCALDATAPROJDIR"] = _rs643_projdir
+
+    def _rsopen_2026_chain(test, projdir_name, study_area):
+        keys = ("GEODMS_Overridable_RSo_DataDir", "GEODMS_Overridable_RS_Lb_DataDir", "GEODMS_Overridable_PrivDataDir",
+                "GEODMS_Overridable_Test_StudyArea", "GEODMS_Overridable_Test_Id", "GEODMS_DIRECTORIES_LOCALDATAPROJDIR", "StandAllocatieOntkoppeld", "VariantDataOntkoppeld")
+        saved = {k: regression_test_paths.get(k) for k in keys}
+        data = f"{local_machine_parameters["RegressionTestsAltSourceDataDir"]}/RSopen_v2026H2"
+        projdir = f"{local_machine_parameters["LocalDataDirRegression"]}/{projdir_name}"
+        regression_test_paths["GEODMS_Overridable_RSo_DataDir"]      = f"{data}/RSopen"
+        regression_test_paths["GEODMS_Overridable_RS_Lb_DataDir"]    = f"{data}/RS_Landbouw"
+        regression_test_paths["GEODMS_Overridable_PrivDataDir"]      = f"{data}/RSopen_Priv"
+        regression_test_paths["GEODMS_Overridable_Test_StudyArea"]   = study_area
+        regression_test_paths["GEODMS_Overridable_Test_Id"]          = test
+        regression_test_paths["GEODMS_DIRECTORIES_LOCALDATAPROJDIR"] = projdir
         regression_test_paths["StandAllocatieOntkoppeld"]            = "TRUE"
         regression_test_paths["VariantDataOntkoppeld"]               = "TRUE"
-        env_vars = regression.get_full_regression_test_environment_string(local_machine_parameters, geodms_paths, regression_test_paths, result_paths)
-        _rs643_cfg = f"{regression_test_paths["RSopen_RegressieTestPath_v2026"]}/Regression_test.dms"
+        env = regression.get_full_regression_test_environment_string(local_machine_parameters, geodms_paths, regression_test_paths, result_paths)
+        cfg = f"{regression_test_paths["RSopen_RegressieTestPath_v2026"]}/Regression_test.dms"
         # (row name, item, folders to remove first). The first step clears the whole project folder,
         # so every round starts from the source data; the later clears serve a run with -tests.
-        _rs643_steps = [
-            ("t643_1_RSopen_BaseData_Run1",    "/WriteBasedata/Generate_Run1",                           [_rs643_projdir]),
-            ("t643_1_RSopen_BaseData_Run2",    "/WriteBasedata/Generate_Run2",                           []),
-            ("t643_1_RSopen_BaseData_Run3",    "/WriteBasedata/Generate_Run3",                           []),
-            ("t643_2_RSopen_VariantData_Run1", "/WriteVariantData/per_Variant/BAU/Generate_Run1",        [f"{_rs643_projdir}/VariantData"]),
-            ("t643_2_RSopen_VariantData_Run2", "/WriteVariantData/per_Variant/BAU/Generate_Run2",        []),
-            ("t643_3_RSopen_Allocatie_Y2040",  "/Allocatie/WLO_hoog_BAU/Zichtjaren/Y2040/Impl/Generate", [f"{_rs643_projdir}/Allocatie"]),
-            ("t643_3_RSopen_Allocatie_Y2050",  "/Allocatie/WLO_hoog_BAU/Zichtjaren/Y2050/Impl/Generate", []),
+        steps = [
+            (f"{test}_1_RSopen_BaseData_Run1",    "/WriteBasedata/Generate_Run1",                           [projdir]),
+            (f"{test}_1_RSopen_BaseData_Run2",    "/WriteBasedata/Generate_Run2",                           []),
+            (f"{test}_1_RSopen_BaseData_Run3",    "/WriteBasedata/Generate_Run3",                           []),
+            (f"{test}_2_RSopen_VariantData_Run1", "/WriteVariantData/per_Variant/BAU/Generate_Run1",        [f"{projdir}/VariantData"]),
+            (f"{test}_2_RSopen_VariantData_Run2", "/WriteVariantData/per_Variant/BAU/Generate_Run2",        []),
+            (f"{test}_3_RSopen_Allocatie_Y2040",  "/Allocatie/WLO_hoog_BAU/Zichtjaren/Y2040/Impl/Generate", [f"{projdir}/Allocatie"]),
+            (f"{test}_3_RSopen_Allocatie_Y2050",  "/Allocatie/WLO_hoog_BAU/Zichtjaren/Y2050/Impl/Generate", []),
+            # The measurement reads the written state and has a row of its own (the storagename in the
+            # config is <test>_4_RSopen_Uitkomsten.result.json): a measurement step that fails then shows
+            # red, instead of hiding behind the green row of the allocation as with store_results=False.
+            (f"{test}_4_RSopen_Uitkomsten",       "/RSopen_Meting/result_json",                              []),
         ]
-        for _name, _item, _clean in _rs643_steps:
-            regression.add_exp(exps, name=f"{result_folder_name}__{_name}", cmd=f"{geodms_paths["GeoDmsRunPath"]} /L{result_paths["results_log_folder"]}/{_name}.txt /{MT1} /{MT2} /{MT3} {SP}{_rs643_cfg} {_item}", exp_fldr=f"{result_paths["results_folder"]}", env=env_vars, log_fn=f"{result_paths["results_log_folder"]}/{_name}.txt", pre_clean=_clean)
-        # The measurement reads the written state and has a row of its own (the storagename in the
-        # config is t643_4_RSopen_Uitkomsten.result.json): a measurement step that fails then shows
-        # red, instead of hiding behind the green row of the allocation as with store_results=False.
-        regression.add_exp(exps, name=f"{result_folder_name}__t643_4_RSopen_Uitkomsten", cmd=f"{geodms_paths["GeoDmsRunPath"]} /L{result_paths["results_log_folder"]}/t643_4_RSopen_Uitkomsten.txt /{MT1} /{MT2} /{MT3} {SP}{_rs643_cfg} /t643_RSopen/result_json", exp_fldr=f"{result_paths["results_folder"]}", env=env_vars, log_fn=f"{result_paths["results_log_folder"]}/t643_4_RSopen_Uitkomsten.txt")
-        for _k, _v in _rs643_saved.items():
-            if _v is None:
-                regression_test_paths.pop(_k, None)
+        for name, item, clean in steps:
+            regression.add_exp(exps, name=f"{result_folder_name}__{name}", cmd=f"{geodms_paths["GeoDmsRunPath"]} /L{result_paths["results_log_folder"]}/{name}.txt /{MT1} /{MT2} /{MT3} {SP}{cfg} {item}", exp_fldr=f"{result_paths["results_folder"]}", env=env, log_fn=f"{result_paths["results_log_folder"]}/{name}.txt", pre_clean=clean)
+        for k, v in saved.items():
+            if v is None:
+                regression_test_paths.pop(k, None)
             else:
-                regression_test_paths[_k] = _v
+                regression_test_paths[k] = v
+
+    if not _vm or tuple(int(g) for g in _vm.groups()) >= _RSOPEN_2026_MIN_VERSION:
+        _rsopen_2026_chain("t642", "RSopen_RegressieTest_v2026H2_NH", "Noord_Holland")
+        _rsopen_2026_chain("t643", "RSopen_RegressieTest_v2026H2", "Nederland")
 
     # t406: the network model for the Wijk areas of one province: the source caches, the legs, the chains, the car caches, six components,
     # seven merges with their counts and the measurement. Projects/NetworkModel_RegressieTest_v2/README.md lists what the test changes and what the steps cost.
@@ -499,19 +515,21 @@ def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression
     # (Test_Province, Test_NrMoments), taken from the environment of the harness, GEODMS_Overridable_Test_Province and
     # GEODMS_Overridable_Test_NrMoments (default Utrecht and 4). The source data has folders of its own, which GEODMS_Overridable_NetworkModel_Dir
     # and GEODMS_Overridable_NetworkModel_PrivDir in the environment of the harness replace; t405 keeps its data.
+    # t407 is the same chain with 1 departure moment, in a project folder of its own (Test_Id names the result file of the measurement).
     _NETWORKMODEL_MIN_VERSION = (20, 29, 0)
-    if not _vm or tuple(int(g) for g in _vm.groups()) >= _NETWORKMODEL_MIN_VERSION:
+    def _network_chain(test, projdir_name, nr_moments):
         _nm_keys = ("GEODMS_Overridable_NetworkModel_Dir", "GEODMS_Overridable_NetworkModel_PrivDir", "GEODMS_DIRECTORIES_LOCALDATAPROJDIR",
-                    "GEODMS_Overridable_Test_Province", "GEODMS_Overridable_Test_NrMoments", "GEODMS_Overridable_RunComponent", "GEODMS_Overridable_Variant")
+                    "GEODMS_Overridable_Test_Province", "GEODMS_Overridable_Test_NrMoments", "GEODMS_Overridable_RunComponent", "GEODMS_Overridable_Variant", "GEODMS_Overridable_Test_Id")
         _nm_saved = {k: regression_test_paths.get(k) for k in _nm_keys}
         _nm_alt = local_machine_parameters["RegressionTestsAltSourceDataDir"]
-        _nm_projdir = f"{local_machine_parameters["LocalDataDirRegression"]}/NetworkModel_RegressieTest_v2"
+        _nm_projdir = f"{local_machine_parameters["LocalDataDirRegression"]}/{projdir_name}"
         _nm_cfg = f"{regression_test_paths["projectsDir"]}/NetworkModel_RegressieTest_v2/cfg/main.dms"
         regression_test_paths["GEODMS_Overridable_NetworkModel_Dir"]     = os.environ.get("GEODMS_Overridable_NetworkModel_Dir", f"{_nm_alt}/NetworkModel")
         regression_test_paths["GEODMS_Overridable_NetworkModel_PrivDir"] = os.environ.get("GEODMS_Overridable_NetworkModel_PrivDir", f"{_nm_alt}/NetworkModel_priv")
         regression_test_paths["GEODMS_Overridable_Test_Province"]         = os.environ.get("GEODMS_Overridable_Test_Province", "Utrecht")
-        regression_test_paths["GEODMS_Overridable_Test_NrMoments"]        = os.environ.get("GEODMS_Overridable_Test_NrMoments", "4")
+        regression_test_paths["GEODMS_Overridable_Test_NrMoments"]        = nr_moments
         regression_test_paths["GEODMS_DIRECTORIES_LOCALDATAPROJDIR"]      = _nm_projdir
+        regression_test_paths["GEODMS_Overridable_Test_Id"]               = test
 
         def _nm_step(name, items, component="W_PT_W", variant=None, clean=(), bare=False):
             # The component and the merge variant of a step are environment variables of its GeoDmsRun (ConfigSettings/Overridable of the config).
@@ -526,30 +544,34 @@ def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression
 
         # The first step clears the whole project folder, so every round starts from the source data; the output of the first component clears the
         # output folder, so that a component with a changed signature finds no folder of an earlier round.
-        _nm_step("t406_1_1_NetworkModel_Sources_OSM",  ["/MakeUnlinkedData/Step1_Sources/OSM_Network"], clean=[_nm_projdir])
-        _nm_step("t406_1_2_NetworkModel_Sources_GTFS", ["/MakeUnlinkedData/Step1_Sources/GTFS_Feed"])
-        _nm_step("t406_2_NetworkModel_Legs",           ["/MakeUnlinkedData/Step2_PrePostTransport/Generate_All"])
-        _nm_step("t406_3_NetworkModel_Chains",         ["/MakeUnlinkedData/Step3_PT_Chains/Generate_ToDo"])
-        _nm_step("t406_4_NetworkModel_CarCaches",      ["/MakeUnlinkedData/Step4_DirectCar/Generate_All"], component="Car")
+        _nm_step(f"{test}_1_1_NetworkModel_Sources_OSM",  ["/MakeUnlinkedData/Step1_Sources/OSM_Network"], clean=[_nm_projdir])
+        _nm_step(f"{test}_1_2_NetworkModel_Sources_GTFS", ["/MakeUnlinkedData/Step1_Sources/GTFS_Feed"])
+        _nm_step(f"{test}_2_NetworkModel_Legs",           ["/MakeUnlinkedData/Step2_PrePostTransport/Generate_All"])
+        _nm_step(f"{test}_3_NetworkModel_Chains",         ["/MakeUnlinkedData/Step3_PT_Chains/Generate_ToDo"])
+        _nm_step(f"{test}_4_NetworkModel_CarCaches",      ["/MakeUnlinkedData/Step4_DirectCar/Generate_All"], component="Car")
         for _i, _comp in enumerate(("WW", "CC", "Car", "W_PT_W", "Crm_PT_W", "Crm_PT_ovfC"), 1):
-            _nm_step(f"t406_5_{_i}_NetworkModel_Output_{_comp}", ["/t406_NetworkModel/Write_OutputDir", "/NetworkSetup/GenerateOutput/Generate_Output"], component=_comp, clean=[f"{_nm_projdir}/Output"] if _i == 1 else [])
+            _nm_step(f"{test}_5_{_i}_NetworkModel_Output_{_comp}", ["/t406_NetworkModel/Write_OutputDir", "/NetworkSetup/GenerateOutput/Generate_Output"], component=_comp, clean=[f"{_nm_projdir}/Output"] if _i == 1 else [])
         _nm_variants = ("WW__W_PT_W", "WW__CC__W_PT_W__Crm_PT_W", "Auto", "WW__W_PT_W__Car", "WW__CC__W_PT_W__Crm_PT_W__Car",
                         "WW__CC__W_PT_W__Crm_PT_ovfC", "WW__CC__W_PT_W__Crm_PT_ovfC__Car")
         for _i, _variant in enumerate(_nm_variants, 1):
-            _nm_step(f"t406_6_{_i}_NetworkModel_Merge_{_variant}", ["/t406_NetworkModel/Write_OutputDir", "/NetworkSetup/GenerateOutput/Generate_Output"], component="Merged", variant=_variant)
+            _nm_step(f"{test}_6_{_i}_NetworkModel_Merge_{_variant}", ["/t406_NetworkModel/Write_OutputDir", "/NetworkSetup/GenerateOutput/Generate_Output"], component="Merged", variant=_variant)
         # A merge writes the counts of its origin blocks; the counts over all blocks, od_tellingen.csv and unieke_od_tellingen.csv, come from a
         # GeoDmsRun after it, as in batch/WriteOutputBlocks.ps1 of the model (a component makes them in its own output step). The step reads
         # the files that the merge wrote, which GeoDMS binds when it loads the config, so it cannot be in the same GeoDmsRun.
         for _i, _variant in enumerate(_nm_variants, 1):
-            _nm_step(f"t406_7_{_i}_NetworkModel_MergeCounts_{_variant}", ["/NetworkSetup/GenerateOutput/OD_Counts_FromFiles/Generate"], component="Merged", variant=_variant)
+            _nm_step(f"{test}_7_{_i}_NetworkModel_MergeCounts_{_variant}", ["/NetworkSetup/GenerateOutput/OD_Counts_FromFiles/Generate"], component="Merged", variant=_variant)
         # The measurement reads the counts files that the output steps wrote and has a row of its own (the storagename in the config is
         # t406_8_NetworkModel_Results.result.json), so that a measurement that fails shows red.
-        _nm_step("t406_8_NetworkModel_Results",        ["/t406_NetworkModel/result_json"], bare=True)
+        _nm_step(f"{test}_8_NetworkModel_Results",        ["/t406_NetworkModel/result_json"], bare=True)
         for _k, _v in _nm_saved.items():
             if _v is None:
                 regression_test_paths.pop(_k, None)
             else:
                 regression_test_paths[_k] = _v
+
+    if not _vm or tuple(int(g) for g in _vm.groups()) >= _NETWORKMODEL_MIN_VERSION:
+        _network_chain("t406", "NetworkModel_RegressieTest_v2", os.environ.get("GEODMS_Overridable_Test_NrMoments", "4"))
+        _network_chain("t407", "NetworkModel_RegressieTest_v2_1moment", "1")
 
     regression_test_paths["GEODMS_DIRECTORIES_LOCALDATAPROJDIR"] = f"{local_machine_parameters["LocalDataDirRegression"]}/2UP"
     env_vars = regression.get_full_regression_test_environment_string(local_machine_parameters, geodms_paths, regression_test_paths, result_paths)
@@ -963,6 +985,16 @@ def run_full_regression_test(version:str="20.0.1.m", MT1="S1", MT2="S2", MT3="S3
         ),
     )
     parser.add_argument(
+        "-heavy",
+        action="store_true",
+        help=(
+            "Also run the heavy tier (_HEAVY_TESTS: t641 and t643, national RSopen, "
+            "hours each and ~250 GB of commit). Off by default so that a standard "
+            "round stays short enough to run after every build; run it for instance "
+            "monthly. A -tests filter that names a heavy test runs it without -heavy."
+        ),
+    )
+    parser.add_argument(
         "-resume",
         action="store_true",
         help=(
@@ -1081,6 +1113,14 @@ def run_full_regression_test(version:str="20.0.1.m", MT1="S1", MT2="S2", MT3="S3
     requested = [t.strip() for t in args.tests.split(",") if t.strip()] if args.tests else []
     operator_experiments = [exp for exp in operator_experiments
                             if not any(f"__{t}" in exp.name and not any(t in f for f in requested) for t in _ON_DEMAND_TESTS)]
+    # The heavy tier (_HEAVY_TESTS) likewise, unless -heavy asks for it.
+    if not args.heavy:
+        _skipped_heavy = sorted({t for exp in operator_experiments for t in _HEAVY_TESTS
+                                 if f"__{t}" in exp.name and not any(t in f for f in requested)})
+        operator_experiments = [exp for exp in operator_experiments
+                                if not any(f"__{t}" in exp.name and not any(t in f for f in requested) for t in _HEAVY_TESTS)]
+        if _skipped_heavy:
+            print(f"[heavy] leaving out the heavy tier {', '.join(_skipped_heavy)}; pass -heavy to run it")
 
     # Optional test-name filter for fast iteration -- applied FIRST, so every block
     # below sees the tests that will actually run. This matters for the issue-1101

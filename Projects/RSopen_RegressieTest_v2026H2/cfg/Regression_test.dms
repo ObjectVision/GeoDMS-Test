@@ -7,8 +7,8 @@
 // Contactpersoon/ontwikkelaar Object Vision: Jip Claassens (jclaassens@objectvision.nl)
 // Contactpersoon/ontwikkelaar Deltares: Bart Rijken (bart.rijken@deltares.nl)
 //
-// GeoDMS-Test t643: RSopen v2026.12 als regressietest. Deze root is cfg/main.dms met de includes naar ../main, plus de
-// container t643_RSopen met de kerngetallen die de test vergelijkt. De stappen staan in batch/full.py van GeoDMS-Test en
+// GeoDMS-Test t643 (landelijk) en t642 (Noord-Holland): RSopen v2026.12 als regressietest. Deze root is cfg/main.dms met de includes naar ../main, plus de
+// container RSopen_Meting met de kerngetallen die de test vergelijkt. De stappen staan in batch/full.py van GeoDMS-Test en
 // volgen de productieroute van batch/RunAllocatie.ps1 in RSopen: WriteBasedata Run1 tot en met Run3, de variantdata van BAU
 // in twee stappen en de allocatie per zichtjaar, elk in een eigen proces, met StandAllocatieOntkoppeld en
 // VariantDataOntkoppeld op TRUE. Wat de test afwijkt van v2026.12 staat in README.md naast cfg.
@@ -59,9 +59,10 @@ container RSopen : IntegrityCheck = "=GeoDMSVersion() >= 20.24 ? 'TRUE' : 'Deze_
 	#include <../main/WriteBaseData.dms>
 	#include <../main/WriteVariantData.dms>
 
-	container t643_RSopen : using = "Units"
-	, Descr = "De kerngetallen van de test: per jaar de woningen, de banen en de pandfootprint, en per zichtjaar het aantal cellen per sector in de stand. Leest alleen weggeschreven bestanden: de stand van het basisjaar uit BaseData en die van de zichtjaren uit de tifs van de allocatie, want Indicatoren/<casus>/Zichtjaren/<jaar>/Stand leest Stand_with_path. Draai deze stap daarom pas na de allocatie van het laatste zichtjaar, in een eigen proces."
+	container RSopen_Meting : using = "Units"
+	, Descr = "De kerngetallen van de test (t643 landelijk of t642 voor Noord-Holland, naar ConfigSettings/Overridable/Test_Id en Test_StudyArea): per jaar de woningen, de banen, de pandfootprint, de objecten verblijfsrecreatie, het vermogen wind en zon en de hectaren landbouw (de grootheden van t641), en per zichtjaar het aantal cellen per sector in de stand. Leest alleen weggeschreven bestanden: de stand van het basisjaar uit BaseData en die van de zichtjaren uit de tifs van de allocatie, want Indicatoren/<casus>/Zichtjaren/<jaar>/Stand leest Stand_with_path. Draai deze stap daarom pas na de allocatie van het laatste zichtjaar, in een eigen proces."
 	{
+		parameter<string> TestId                  := expand(., '%Test_Id%'), Descr = "De test waarvoor deze meting meet: t643 of t642; bepaalt de naam van het resultaatbestand en de referenties.";
 		parameter<string> TempDir                 := '%LocalDataDir%/Regression/log';
 		parameter<string> results_folder_filename := TempDir + '/results_folder.txt';
 		parameter<string> results_folder          : StorageName = "= results_folder_filename", StorageType = "str", Descr = "De resultatenmap van de lopende testrun; batch/full.py schrijft hem in results_folder.txt.";
@@ -71,17 +72,28 @@ container RSopen : IntegrityCheck = "=GeoDMSVersion() >= 20.24 ? 'TRUE' : 'Deze_
 			container Stand;
 			parameter<String> Jaar_label;
 			///
-			parameter<Int32>  Woningen           := round(sum(float64(Stand/Aantal_Woningen_Totaal)));
-			parameter<Int32>  Banen              := round(sum(float64(Stand/Aantal_Banen_Totaal)));
-			parameter<Int32>  FootprintWonen_ha  := round(sum(float64(Stand/PandFootprint_Wonen)) / 10000d);
-			parameter<Int32>  FootprintWerken_ha := round(sum(float64(Stand/PandFootprint_Werken)) / 10000d);
-			parameter<Int32>  FootprintVR_ha     := round(sum(float64(Stand/PandFootprint_Verblijfsrecreatie)) / 10000d);
+			parameter<Int32>   Woningen           := round(sum(float64(Stand/Aantal_Woningen_Totaal)));
+			parameter<Int32>   Banen              := round(sum(float64(Stand/Aantal_Banen_Totaal)));
+			parameter<Float64> FootprintWonen_ha  := sum(float64(Stand/PandFootprint_Wonen)) / 10000d, Descr = "Niet afgerond op hele hectaren, zodat een verschuiving van een paar panden ook zichtbaar wordt.";
+			parameter<Float64> FootprintWerken_ha := sum(float64(Stand/PandFootprint_Werken)) / 10000d;
+			parameter<Float64> FootprintVR_ha     := sum(float64(Stand/PandFootprint_Verblijfsrecreatie)) / 10000d;
+			parameter<Float64> Objecten_VR        := sum(float64(Stand/Objecten_Verblijfsrecreatie)), Descr = "Het aantal objecten verblijfsrecreatie in de stand.";
+			parameter<Float64> Vermogen_Wind_MW   := sum(float64(Stand/Vermogen_Wind)), Descr = "Het opgestelde windvermogen in MW.";
+			parameter<Float64> Vermogen_Zon_MW    := sum(float64(Stand/Vermogen_Zon)), Descr = "Het opgestelde zonvermogen in MW.";
+			unit<UInt8>        LandbouwVar        := select_with_attr_by_cond(/Classifications/Actor/Sector/xSubsector, /Classifications/Actor/Sector/xSubsector/IsLandbouw)
+			,	Descr = "De standvariabelen van de landbouwsector: een Aantal_Ha_<klasse> per actieve landbouwklasse.";
+			parameter<Float64> Ha_Landbouw        := ='0d + ' + AsList('sum(float64(Stand/' + LandbouwVar/StandVar_name + '))', ' + ')
+			,	Descr = "De hectaren landbouw over alle landbouwklassen samen.";
 			parameter<String> Json :=
 				   '{"name":"' + Jaar_label + ' Woningen","unit":"","value":'                         + string(Woningen)           + '}'
 				+ ',{"name":"' + Jaar_label + ' Banen","unit":"","value":'                            + string(Banen)              + '}'
 				+ ',{"name":"' + Jaar_label + ' Pand Footprint Wonen (ha)","unit":"","value":'         + string(FootprintWonen_ha)  + '}'
 				+ ',{"name":"' + Jaar_label + ' Pand Footprint Werken (ha)","unit":"","value":'        + string(FootprintWerken_ha) + '}'
-				+ ',{"name":"' + Jaar_label + ' Pand Footprint Verblijfsrecreatie (ha)","unit":"","value":' + string(FootprintVR_ha) + '}';
+				+ ',{"name":"' + Jaar_label + ' Pand Footprint Verblijfsrecreatie (ha)","unit":"","value":' + string(FootprintVR_ha) + '}'
+				+ ',{"name":"' + Jaar_label + ' Objecten Verblijfsrecreatie","unit":"","value":'       + string(Objecten_VR)        + '}'
+				+ ',{"name":"' + Jaar_label + ' Vermogen Wind (MW)","unit":"","value":'                + string(Vermogen_Wind_MW)   + '}'
+				+ ',{"name":"' + Jaar_label + ' Vermogen Zon (MW)","unit":"","value":'                 + string(Vermogen_Zon_MW)    + '}'
+				+ ',{"name":"' + Jaar_label + ' Ha Landbouw","unit":"","value":'                       + string(Ha_Landbouw)        + '}';
 		}
 
 		Template Zichtjaar_T
@@ -103,13 +115,13 @@ container RSopen : IntegrityCheck = "=GeoDMSVersion() >= 20.24 ? 'TRUE' : 'Deze_
 		container Y2050     := Zichtjaar_T(/Indicatoren/WLO_hoog_BAU/Zichtjaren/Y2050/Stand, '2050');
 
 		parameter<string> result_json :=
-			'{"schema":2,"test":"t643","kind":"reference_comparison"'
-			+ ',"title":"RSopen v2026.12 (WLO hoog, BAU, alle zes sectoren, 2040 en 2050)"'
-			+ ',"compared":"RSopen basisjaar en zichtjaren: woningen, banen, pandfootprint en cellen per sector"'
-			+ ',"reference":{"source":"reference-file","compare":"scalar","path":"references.json:t643"}'
+			'{"schema":2,"test":"' + TestId + '","kind":"reference_comparison"'
+			+ ',"title":"RSopen v2026.12 (' + /ModelParameters/StudyArea + ', WLO hoog, BAU, alle zes sectoren, 2040 en 2050)"'
+			+ ',"compared":"RSopen basisjaar en zichtjaren: woningen, banen, pandfootprint, objecten verblijfsrecreatie, vermogen wind en zon, hectaren landbouw en cellen per sector"'
+			+ ',"reference":{"source":"reference-file","compare":"scalar","path":"references.json:' + TestId + '"}'
 			+ ',"metrics":[' + Basisjaar/Json + ',' + Y2040/Json + ',' + Y2050/Json + ']}'
 		,	StorageType = "str"
-		,	StorageName = "= results_folder + '/t643_4_RSopen_Uitkomsten.result.json'"
+		,	StorageName = "= results_folder + '/' + TestId + '_4_RSopen_Uitkomsten.result.json'"
 		,	Descr = "De meting voor het rapport, op een eigen rij, zodat een uitkomstenstap die faalt rood wordt in plaats van te verdwijnen achter de rij van de allocatie.";
 	}
 }

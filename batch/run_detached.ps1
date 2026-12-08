@@ -27,6 +27,8 @@ param(
     [string]$Tests = "",
     [switch]$NoGui,
     [switch]$LinuxGui,
+    [switch]$Resume,
+    [switch]$Heavy,
     [string]$ResultsBase = "C:\LocalData\GeoDMS_Test_Results"
 )
 
@@ -46,6 +48,8 @@ $pyArgs = @("-3.13", "full.py", "-version", $Version)
 if ($Tests) { $pyArgs += @("-tests", $Tests) }
 if ($NoGui) { $pyArgs += "-no-gui" }
 if ($LinuxGui) { $pyArgs += "-linux-gui" }
+if ($Heavy) { $pyArgs += "-heavy" }     # also the heavy tier (t641, t643), e.g. monthly
+if ($Resume) { $pyArgs += "-resume" }   # keep the round's intermediates, e.g. to rerun one test without wiping the others
 
 $proc = Start-Process -FilePath "py" -ArgumentList $pyArgs -WorkingDirectory $batch `
             -RedirectStandardOutput $out -RedirectStandardError $err -WindowStyle Hidden -PassThru

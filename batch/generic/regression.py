@@ -46,7 +46,16 @@ _HEAVY_L_SKIP_NOTE = {
 # Mirrored here (keep in sync with full.py) so the report can explain the empty older cells.
 _MIN_VERSION_NOTE = {
     "t406": ((20, 29, 0), "not run on this build: the MMD stores of the network model source data have the form of GeoDMS 20.29 (data files with the extension .mmddata), which older builds cannot read"),
+    "t407": ((20, 29, 0), "not run on this build: the MMD stores of the network model source data have the form of GeoDMS 20.29 (data files with the extension .mmddata), which older builds cannot read"),
+    "t642": ((20, 29, 0), "not run on this build: the MMD stores of the RSopen v2026.12 source data have the form of GeoDMS 20.29 (data files with the extension .mmddata), which older builds cannot read"),
     "t643": ((20, 29, 0), "not run on this build: the MMD stores of the RSopen v2026.12 source data have the form of GeoDMS 20.29 (data files with the extension .mmddata), which older builds cannot read"),
+}
+
+# The heavy tier (keep in sync with _HEAVY_TESTS in full.py): a round leaves these out unless it
+# runs with -heavy or a -tests filter names them, so an empty cell of such a test is expected.
+_HEAVY_TIER_NOTE = {
+    "t641": "not run in this round: t641 is in the heavy tier (national RSopen, hours and ~250 GB), which runs only with -heavy, for instance monthly; t642 is the small RSopen test of every round",
+    "t643": "not run in this round: t643 is in the heavy tier (national RSopen, hours and ~250 GB), which runs only with -heavy, for instance monthly; t642 is the small RSopen test of every round",
 }
 
 # Tests whose check is only PARTLY possible below some GeoDMS version: the cell says so, instead
@@ -380,6 +389,8 @@ def _empty_cell_note(testname:str, header_row:list, col:int):
             _colver = None   # a local build is newer than any floor
         if _colver is not None:
             _note = next((msg for tag, (floor, msg) in _MIN_VERSION_NOTE.items() if tag in testname and _colver < floor), None)
+    if _note is None:
+        _note = next((msg for tag, msg in _HEAVY_TIER_NOTE.items() if tag in testname), None)
     return _note
 
 def get_table_regression_test_row(result_paths:dict, summary_row:list, header_row:list=None, group:str=None) -> str:
@@ -515,6 +526,7 @@ TEST_DESCRIPTIONS = {
     "t405_3": "NetworkModel PBL, step 2.2: tiled model run with fence.",
     "t405_3_2": "NetworkModel PBL: indicator comparison of the fenced run.",
     "t406": "Network model for the Wijk areas of one province: the source caches, legs, chains and car caches, the outputs of six components and seven merges with their counts, then the measurement of the OD pairs.",
+    "t407": "Network model as t406, with one departure moment instead of four: the small sibling that keeps the run short.",
     "t406_1_1": "Network model: the OSM network cache.",
     "t406_1_2": "Network model: the GTFS cache of the analysis day.",
     "t406_2": "Network model: the walking and cycling legs from the origins to the stops and from the stops to the destinations.",
@@ -540,12 +552,13 @@ TEST_DESCRIPTIONS = {
     "t406_7_5": "Network model: the counts over all origin blocks of the merge of WW, CC, W_PT_W, Crm_PT_W and Car.",
     "t406_7_6": "Network model: the counts over all origin blocks of the merge of WW, CC, W_PT_W and Crm_PT_ovfC.",
     "t406_7_7": "Network model: the counts over all origin blocks of the merge of WW, CC, W_PT_W, Crm_PT_ovfC and Car.",
-    "t406_8": "Network model: the measurement of the rows and the unique OD pairs of every output, and of the size of the run.",
+    "t406_8": "Network model: the measurement of the rows, unique OD pairs, travel times and prices of every output, and of the size of the run.",
     "t410": "NetworkModel EU: indicator results.",
     "t611": "Land Use Scanner demo: compare allocation results.",
     "t641": "RSopen 2025 H2: generate the base data, then the land-use allocation for target year 2050 with its indicators.",
     "t641_1": "RSOpen: generate base data.",
     "t641_2": "RSOpen: land-use allocation for target year 2050.",
+    "t642": "RSopen v2026.12 for Noord-Holland, all six sectors: the small sibling of t643 that runs every round, with the same chain and measurement.",
     "t643": "RSopen v2026.12, all six sectors: base data and variant data, the allocation for 2040 and 2050, then the measurement of the result.",
     "t710": "2UP model: indicator results.",
     "t720": "2BURP model: indicator results.",
@@ -558,6 +571,9 @@ TEST_DESCRIPTIONS = {
     "t2000": "Hestia model: indicator results.",
 }
 
+# The small sibling tests run the same steps as a big test, with a smaller setting (full.py).
+_DESCRIPTION_SIBLINGS = {"t407": "t406", "t642": "t643"}
+
 def get_test_description(testname:str) -> str:
     """Short English description for a test: first the full test name (so
     t020_polygons and t020_polygons_real get their own text), then the leading
@@ -569,6 +585,11 @@ def get_test_description(testname:str) -> str:
     if not m:
         return ""
     code = m.group(1).lower().replace(" ", "_")
+    if code not in TEST_DESCRIPTIONS and "_" in code:
+        # A step of a small sibling test has the description of the same step of its big test.
+        head, _, rest = code.partition("_")
+        if head in _DESCRIPTION_SIBLINGS:
+            code = f"{_DESCRIPTION_SIBLINGS[head]}_{rest}"
     return TEST_DESCRIPTIONS.get(code, "")
 
 def get_test_code(testname:str) -> str:
@@ -1692,7 +1713,7 @@ def get_table_header_row(summary_row:list) -> str:
 # more than one test gets a row of its own above its steps, with the sum of the steps per version.
 # The list holds the chains of RSopen and the network model; other tests with more than one row to a
 # number, like t810 with its indicator row, keep their rows as they are.
-_GROUPED_MODELS = ("t405", "t406", "t641", "t643")
+_GROUPED_MODELS = ("t405", "t406", "t407", "t641", "t642", "t643")
 _GROUP_SEVERITY = {"ok": 0, "warn": 1, "timeout": 2, "fail": 3}   # css class of a verdict -> how bad; the worst step decides
 _GROUP_KEY_LINES = 4   # lines of the last step's measurement shown in the model row
 

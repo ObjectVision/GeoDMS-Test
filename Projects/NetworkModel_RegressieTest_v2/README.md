@@ -1,8 +1,8 @@
-# Network model regression test (t406)
+# Network model regression tests (t406 and t407)
 
 The configuration of a network model for accessibility, with the settings of a regression test. The model calculates, for every pair of an origin and a destination area and for every departure moment, the options by walking, cycling, car and public transport (chains of a leg to a stop, a ride on the timetable, and a leg from a stop), and merges the options of several components. The test runs the whole production flow for the Wijk areas of one province, so that the run takes less than an hour and a build of GeoDMS can be compared with a previous build step by step.
 
-The test is part of a full run since its first green run on the test machine, OVSRV05, on 7 December 2026; its references in `batch/generic/references.json` come from that run. It needs source data that is not in this repository (see Source data).
+The test is part of a full run since its first green run on the test machine, OVSRV05, on 7 December 2026; its references in `batch/generic/references.json` come from that run. t407 is its small sibling: the same steps, settings and measurement with one departure moment (07:00) instead of four, in a project folder of its own (`NetworkModel_RegressieTest_v2_1moment`), with its own references. It needs source data that is not in this repository (see Source data).
 
 ## What differs from the model
 
@@ -10,7 +10,7 @@ This project is a copy of the `cfg` and `data` folders of the model, with these 
 
 | File | Change |
 | --- | --- |
-| `cfg/main/ConfigSettings.dms` | Neutral default folders, and the settings `Test_Province` (default Utrecht) and `Test_NrMoments` (default 4), which the environment variables `GEODMS_Overridable_Test_Province` and `GEODMS_Overridable_Test_NrMoments` replace. |
+| `cfg/main/ConfigSettings.dms` | Neutral default folders, and the settings `Test_Province` (default Utrecht), `Test_NrMoments` (default 4) and `Test_Id` (default t406, the test the measurement is for), which the environment variables `GEODMS_Overridable_Test_Province`, `GEODMS_Overridable_Test_NrMoments` and `GEODMS_Overridable_Test_Id` replace; batch/full.py sets 1 moment and t407 for t407. |
 | `cfg/main/ModelParameters.dms` | Analysis moment Y2026, origin set and destination set `Wijk_enkele_Prov` with the province of `Test_Province`, the number of departure moments `NrDepartureMoments` (the first 1 to 4 of the minutes 0, 15, 30 and 45), and `PT_Chains_OriginStopsOnly` TRUE. |
 | `cfg/main/SourceData/RegioIndelingen.dms` | The units `Wijk/Enkele_Prov` and `Wijk/Enkele_Prov_dest`: the Wijk areas of one province, as the Buurt areas have them. |
 | `cfg/main/ModelParameters/Impl.dms` | The tag of the file names for a selection of one province, for the Wijk areas too. |
@@ -72,6 +72,8 @@ Measured once with GeoDMS 20.31.0.m on a machine with 32 logical processors and 
 The car caches (`t406_4`) take 57 percent of the time, and they grow with the number of departure moments. With `Test_NrMoments` 3 instead of 4 the total is expected to be about 40 minutes (derived from the time of the car step per moment, not measured). The street network (`t406_1_1`) needs the most memory. The time limits of the rows in `TEST_TIMEOUTS` (`batch/generic/profiler.py`) are five times the measured times.
 
 On OVSRV05 (64 GB of memory) the same run took 2,955 seconds (49.3 minutes) with GeoDMS 20.31.0.m on 7 December 2026, the car caches 1,923 of them, and gave the same 46 values as the run above.
+
+t407 (one departure moment) took 1,271 seconds (21.2 minutes) on OVSRV05 with GeoDMS 20.31.0.m on 8 December 2026, its first run: the sources 84 and 221 s, the legs 90 s, the chains 135 s, the car caches 490 s (about a quarter of those of t406), the six components 137 s together, the merges 58 s and their counts 44 s together, the measurement 12 s. The street network again commits the most, 22.8 GB. Walking and cycling do not depend on the departure moment and give the values of t406; public transport and car give about a quarter of the rows. Its references come from that run.
 
 ## Source data
 
