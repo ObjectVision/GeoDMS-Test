@@ -393,15 +393,30 @@ def _empty_cell_note(testname:str, header_row:list, col:int):
         _note = next((msg for tag, msg in _HEAVY_TIER_NOTE.items() if tag in testname), None)
     return _note
 
+# The short title of a test with a row of its own, next to its code (a model row has _GROUP_TITLES).
+_TEST_TITLES = {
+    "t010": "Operators", "t020": "Polygons", "t050": "Shapefile", "t060": "BAG gpkg",
+    "t100": "Connect", "t101": "OD pc4", "t102": "OD pc6", "t151": "BL-RD",
+    "t200": "Poly2Grid", "t300": "XML", "t301": "BAG type",
+    "t410": "NetworkModel EU", "t611": "RS-1", "t710": "2UP", "t720": "2BURP", "t810": "LUISA",
+    "t910": "CUSA2", "t1630": "GUI expand", "t1640": "GUI info", "t1642": "GUI group_by",
+    "t1742": "Statistics", "t2000": "Hestia",
+}
+
 def get_table_regression_test_row(result_paths:dict, summary_row:list, header_row:list=None, group:str=None) -> str:
     """The table row of one test. `group` is the model id (e.g. "t643") when the row is a step
-    under a model row (get_table_group_row): the row is then marked as a step, and its cells that
-    call for a look (not green, or off their baseline) are marked for the script that opens or
-    collapses the steps."""
+    under a model row (get_table_group_row): the row is then marked as a step, which the script
+    shows and hides with its model. A test of its own gets its short title next to its code."""
     regression_test_row = get_table_row_title_html_template()
     testname = summary_row[0]
     testclass = testname.replace(" ", "_")
-    regression_test_row = regression_test_row.replace("@@@TESTNAME@@@", get_test_code(testname))
+    _code = get_test_code(testname)
+    if group:
+        _shown = _step_title_html(_code)
+    else:
+        _short = _TEST_TITLES.get(_code.split(" ")[0].replace(".", "_"))
+        _shown = f"{_code} {_short}" if _short else _code
+    regression_test_row = regression_test_row.replace("@@@TESTNAME@@@", _shown)
     regression_test_row = regression_test_row.replace("@@@TESTNAME_RAW@@@", testname)
     regression_test_row = regression_test_row.replace("@@@TESTCLASS@@@", testclass)
     regression_test_row = regression_test_row.replace("@@@TESTDESC@@@", get_test_description(testname))
@@ -467,9 +482,6 @@ def get_table_regression_test_row(result_paths:dict, summary_row:list, header_ro
         if _dcls:
             _pbadge += f'<span class="perfbadge {_dcls}" title="duration vs {_pbl}">dur {_signed_pct(summary_col_row["duration"], _base_dur)}</span>'
         table_col_header = table_col_header.replace("@@@PERF_BADGE@@@", _pbadge)
-        # a step cell that is red or orange, or off its baseline in time or memory (better or worse),
-        # opens the steps of its model (see toggle_group in the report script)
-        table_col_header = table_col_header.replace("@@@ATTN@@@", " attn" if group and (status_class != "ok" or _dcls or _mcls) else "")
         table_col_header = table_col_header.replace("@@@MAXTHREADS@@@", str(summary_col_row["max_threads"]))
         table_col_header = table_col_header.replace("@@@TOTALREAD@@@", fmt_gb(summary_col_row["total_read"]))
         table_col_header = table_col_header.replace("@@@TOTALWRITE@@@", fmt_gb(summary_col_row["total_write"]))
@@ -511,11 +523,11 @@ TEST_DESCRIPTIONS = {
     "t010": "Operator/function test: exercises many DMS operators on the Operator config.",
     "t020_polygons": "Polygon family compare (geos/bg/bp/cgal): union invariants on synthetic scenarios and on CBS/BAG data, all vs the geos reference. One verdict line per family; a FAILS names the scenario and failing invariant. Known engine issues are skipped explicitly with a link.",
     "t050": "Storage: write an ESRI shapefile (polygon) via the storage manager; round-trip.",
-    "t060": "Storage: build a BAG snapshot (Utrecht) as GeoPackage; compare to reference.",
+    "t060": "Storage: build a BAG snapshot (Utrecht, 1 July 2021) as GeoPackage; compare to reference. Config Projects/BAG20, in the suite since 2022.",
     "t100": "Network: connect PC6 points to the road network (NL/BE/DE); compare to reference.",
     "t101": "Network: OD PC4 dense impedance matrix over the road network (NL/BE/DE).",
     "t102": "Network: OD PC6 sparse impedance matrix (with cut) over the road network.",
-    "t151": "Coordinate conversion Belgian Lambert → RD for Belgian municipalities.",
+    "t151": "Coordinate conversion Belgian Lambert → RD for Belgian municipalities. Config Projects/bl_rd_conversie, in the suite since October 2023.",
     "t200": "Grid: poly2grid of CBS land use (BBG) to a 10 m grid (NL).",
     "t300": "Read BAG XML files and parse polygon geometries.",
     "t301": "Derive residential type from BAG pand/vbo geometry; compare to reference.",
@@ -553,22 +565,23 @@ TEST_DESCRIPTIONS = {
     "t406_7_6": "Network model: the counts over all origin blocks of the merge of WW, CC, W_PT_W and Crm_PT_ovfC.",
     "t406_7_7": "Network model: the counts over all origin blocks of the merge of WW, CC, W_PT_W, Crm_PT_ovfC and Car.",
     "t406_8": "Network model: the measurement of the rows, unique OD pairs, travel times and prices of every output, and of the size of the run.",
-    "t410": "NetworkModel EU: indicator results.",
-    "t611": "Land Use Scanner demo: compare allocation results.",
+    "t410": "NetworkModel EU: indicator results. Version without a recorded revision, infrastructure of 4 October 2021; in the suite since November 2023.",
+    "t611": "RS-1, the Land Use Scanner demo 2023 (lus_demo_2023): compare allocation results. In the suite since January 2024.",
     "t641": "RSopen 2025 H2: generate the base data, then the land-use allocation for target year 2050 with its indicators.",
     "t641_1": "RSOpen: generate base data.",
     "t641_2": "RSOpen: land-use allocation for target year 2050.",
+    "t643_4": "RSopen v2026.12: the measurement of the base year, 2040 and 2050, from the files the chain wrote.",
     "t642": "RSopen v2026.12 for Noord-Holland, all six sectors: the small sibling of t643 that runs every round, with the same chain and measurement.",
     "t643": "RSopen v2026.12, all six sectors: base data and variant data, the allocation for 2040 and 2050, then the measurement of the result.",
-    "t710": "2UP model: indicator results.",
-    "t720": "2BURP model: indicator results.",
-    "t810": "ValLuisa: land use & population, Czechia 2050.",
-    "t910": "Cusa2 Africa model: indicator results.",
+    "t710": "2UP, SVN revision 7961, of 2022 or earlier (the date of the revision is not traceable; in the suite since 2022): indicator results for SSP1, 2100, Europe.",
+    "t720": "2BURP, git revision f64fbf3 of 5 July 2024 (the model before it was renamed CRISP): indicator results for 2100.",
+    "t810": "ValLuisa (EuClueScanner 100m_DynaPop, SVN revision 13287, of 2022 or earlier: the date of the revision is not traceable, in the suite since 2022): land use & population, Czechia 2050.",
+    "t910": "Cusa2 Africa, version 2023-03-29: indicator results.",
     "t1630": "GUI robustness: expand configuation with many erronous items.",
     "t1640": "GUI: value-info detail page on aggregations vs recorded reference.",
     "t1642": "GUI: statistics/value-info detail page with group-by on geometry.",
     "t1742": "Command-line @statistics on the Operator config (Arithmetics/UnTiled/add/attr).",
-    "t2000": "Hestia model: indicator results.",
+    "t2000": "Hestia development main of October-November 2025, between releases 1.1 and 1.2 (closest to pbl-nl commits 7ee976d of 8 October to 9cd8263 of 18 November 2025; energy prices KEV 2024): the full simulation of the Netherlands for 2020-2025, then four year series of counts (hWP_asl, A_asl, eWP_asl, gebiedsoptie_nieuw).",
 }
 
 # The small sibling tests run the same steps as a big test, with a smaller setting (full.py).
@@ -618,9 +631,9 @@ def get_table_row_col_html_template(result_paths:dict, log_fn:str=None, profile_
     log_part = "" if not os.path.isfile(absolute_log_fn) else '<a href="@@@LOG@@@" target="_blank" title="log">log</a>'
     profile_part = "" if not os.path.isfile(absolute_profile_fn) else '<a href="@@@PROFILE_FIGURE@@@" target="_blank" title="profile">profile</a>'
     geodms_part = '<a href="@@@GEODMS_CMD@@@" onclick="copy_href(event, this)" title="copy GeoDmsRun command">command</a>'
-    return f'<td class="cell @@@STATUSCLASS@@@@@@ATTN@@@">\
+    return f'<td class="cell @@@STATUSCLASS@@@">\
     <details class=@@@TESTCLASS@@@>\
-    <summary><span class="pill @@@STATUSCLASS@@@" title="@@@STATUSTITLE@@@">@@@STATUSLABEL@@@</span><span class="code">@@@STATUSCODE@@@</span>@@@PERF_BADGE@@@@@@INDICATOR_FLAG@@@@@@REF_PILL@@@</summary>\
+    <summary><span class="sleft"><span class="pill @@@STATUSCLASS@@@" title="@@@STATUSTITLE@@@">@@@STATUSLABEL@@@</span><span class="code">@@@STATUSCODE@@@</span>@@@PERF_BADGE@@@@@@INDICATOR_FLAG@@@</span>@@@REF_PILL@@@</summary>\
     <div class="meta">@@@STARTTIME@@@ &middot; @@@DURATION@@@</div>\
     <div class="metrics">@@@HIGHESTCOMMIT@@@ &middot; rd @@@TOTALREAD@@@ GB &middot; wr @@@TOTALWRITE@@@ GB &middot; @@@MAXTHREADS@@@ thr</div>\
     @@@INDICATORS@@@\
@@ -1764,22 +1777,96 @@ def _group_cell(steps:list):
             "highest_commit": max(c["highest_commit"] for c in cells),
             "highest_rss": max(c.get("highest_rss") or 0 for c in cells)}
 
-def get_table_group_row(result_paths:dict, group:str, step_rows:list, header_row:list=None) -> str:
+# The short name of a step of a model, by its code (model.step); the steps of t407 and t642 are named
+# after those of t406 and t643 (_DESCRIPTION_SIBLINGS). Runs of a model that share that code show as
+# one row (one GeoDmsRun each: the two sources, the six components, the seven merges, the base data in
+# three runs, the two sight years ...), with the description of _STEP_DESCRIPTIONS.
+_STEP_TITLES = {
+    "t405.1": "Prepare data", "t405.2": "No fence", "t405.3": "Fence",
+    "t406.1": "Sources", "t406.2": "Legs", "t406.3": "PT chains", "t406.4": "Car caches", "t406.5": "Components",
+    "t406.6": "Merges", "t406.7": "Merge counts", "t406.8": "Measurement",
+    "t641.1": "Base data", "t641.2": "Allocation",
+    "t643.1": "Base data", "t643.2": "Variant data", "t643.3": "Allocation", "t643.4": "Measurement",
+}
+_STEP_DESCRIPTIONS = {
+    "t406.1": "The OSM network cache and the GTFS cache of the analysis day, one run each.",
+    "t406.5": "The outputs of the six components: WW, CC, Car, W_PT_W, Crm_PT_W and Crm_PT_ovfC, one run each.",
+    "t406.6": "The seven merges of ModelParameters/MergeVariants, one run each; they write the counts per origin block.",
+    "t406.7": "The counts over all origin blocks of the seven merges, one run each, read from the files of the merge.",
+    "t643.1": "The base data, in the three runs of the production script (Generate_Run1 to Run3).",
+    "t643.2": "The variant data of BAU, in two runs (Generate_Run1 and Run2).",
+    "t643.3": "The land-use allocation of WLO hoog BAU for sight years 2040 and 2050, one run each.",
+}
+
+def _step_key(code:str) -> str:
+    """'t406.5' for 't407.5.3': the model.step part of a step code, with the model of the sibling
+    whose names and descriptions it shares."""
+    parts = code.split(".")
+    model = _DESCRIPTION_SIBLINGS.get(parts[0], parts[0])
+    return ".".join([model] + parts[1:2])
+
+def _step_title(code:str) -> str:
+    """'t406.2 Legs': a step code with its short name, when it has one."""
+    name = _STEP_TITLES.get(_step_key(code)) if code.count(".") >= 1 else None
+    return f"{code} {name}" if name else code
+
+def _step_title_html(code:str) -> str:
+    """_step_title as html: the code grey, the name in the colour of the text."""
+    name = _STEP_TITLES.get(_step_key(code)) if code.count(".") >= 1 else None
+    return f'<span class="scode">{code}</span>{name}' if name else f'<span class="scode">{code}</span>'
+
+# The name of a model row where the words its steps share do not say it, and the line under it.
+_GROUP_TITLES = {"t405": "t405 NetworkModel NL", "t406": "t406 NetworkModel NL", "t407": "t407 NetworkModel NL"}
+_GROUP_SUBTITLES = {
+    "t405": "model code of 15 July 2024 (NetworkModel_PBL 7b712715, the closest commit), timetable of 28 September 2022: input data, then a tiled run without and with fence",
+    "t406": "copy of the model of December 2026 (BAG 8 October, timetable 13 October 2026): Wijk areas of Utrecht, 4 departure moments",
+    "t407": "as t406, with 1 departure moment",
+    "t641": "RSopen 2025 H2 (branch RegressieTest_wLB, revision 55cf66), national, target year 2050",
+    "t642": "RSopen tag v2026.12 (9081295e), Noord-Holland, 2040 and 2050",
+    "t643": "RSopen tag v2026.12 (9081295e), national, 2040 and 2050",
+}
+
+def _fold_key(name:str):
+    """'t406.5' for a step of a model (t406_5_3, one of the six components; t643_3 Y2040): the steps
+    that share it show as one row when there is more than one (get_table_rows)."""
+    parts = _split_test_name(name)[0].split(".")
+    return ".".join(parts[:2]) if len(parts) >= 2 else None
+
+def get_table_group_row(result_paths:dict, group:str, step_rows:list, header_row:list=None, fold_of:tuple=None) -> str:
     """The row of a model above its steps (`step_rows`, the summary rows that share the id `group`).
     Per version column: the total duration (sum of the steps), the highest memory, the worst verdict
     with the step it comes from, and the head of the measurement of the last step. Duration and memory
     are compared with the same baseline run as a test row (_perf_baselines), over the steps both runs
     have, so a version that lacks a step does not read as faster. Clicking the name shows or hides
-    the steps (toggle_group); this row itself is always visible."""
+    the steps (toggle_group); this row itself is always visible.
+    With `fold_of` = (code, words of the model title) the same row stands among the steps instead, for
+    the steps that share `code` (_fold_key): a step row of the model, folded like it, whose name opens
+    its cells in every column."""
     step_names = [row[0] for row in step_rows]
     title, n_common = get_group_title(group, step_names)
     n_steps = len(step_rows)
-    desc = get_test_description(group)
+    if fold_of:
+        code, n_model = fold_of
+        title = _step_title(code)
+        desc = _STEP_DESCRIPTIONS.get(_step_key(code)) or get_test_description(step_names[0])
+    else:
+        title = _GROUP_TITLES.get(group, title)
+        desc = get_test_description(group)
     tip = f"{desc} " if desc else ""
     group_row = [title] + [_group_cell([(row[0], row[col]) for row in step_rows if row[col]]) for col in range(1, len(step_rows[0]))]
     _test_keys = [group] + [get_test_code(name).split(" ")[0].replace(".", "_") for name in step_names]
     _baseline, _label, _perf_role = _perf_baselines(group_row, _test_keys)
-    group_row_html = f'<td class="testname grp"><button onclick="toggle_group(\'{group}\')" title="{_esc_attr(tip)}({n_steps} steps; click to show or hide them)">{_esc_attr(title)}</button></td>\n'
+    det_class = "grpdet"
+    if fold_of:
+        det_class = f"folddet_{fold_of[0].replace('.', '_')}"
+        group_row_html = (f'<td class="testname"><button onclick="expand_test_row(\'{det_class}\')" title="{_esc_attr(tip)}({n_steps} runs together; click to expand/collapse all versions)">{_step_title_html(fold_of[0])}</button>'
+                          f'<div class="testdesc">{_esc_attr(desc)}</div></td>\n')
+    else:
+        _sub = _GROUP_SUBTITLES.get(group)
+        # a test of the heavy tier runs only with -heavy: its empty cells are expected, the tag says why
+        _heavy = f' <span class="tiertag" title="{_esc_attr(_HEAVY_TIER_NOTE[group].replace("not run in this round: ", ""))}">heavy</span>' if group in _HEAVY_TIER_NOTE else ""
+        group_row_html = (f'<td class="testname grp"><button onclick="toggle_group(\'{group}\')" title="{_esc_attr(tip)}({n_steps} steps; click to show or hide them)">{_esc_attr(title)}</button>{_heavy}'
+                          + (f'<div class="gsub">{_esc_attr(_sub)}</div>' if _sub else "") + '</td>\n')
     for _col, cell in enumerate(group_row[1:], start=1):
         if not cell:
             group_row_html += get_empty_table_row_col_html(_empty_cell_note(title, header_row, _col))
@@ -1828,10 +1915,11 @@ def get_table_group_row(result_paths:dict, group:str, step_rows:list, header_row
         _pills = f'<span class="pills"><span class="{"refpill perfref noted" if " — " in _role else "refpill perfref"}" title="{_esc_attr(_role)}">perf</span></span>' if _role else ""
         _steps_txt = f"{len(steps)} steps" if len(steps) == n_steps else f'<span class="gpart" title="only {len(steps)} of the {n_steps} steps of this model have a result for this version">{len(steps)} of {n_steps} steps</span>'
         last_name, last_cell = steps[-1]
-        group_row_html += (f'<td class="cell {css}"><div class="gsum"><span class="pill {css}" title="{_esc_attr(basis)}">{label}</span><span class="code">{code}</span>{_pbadge}{_pills}</div>'
-                           f'{note}<div class="meta">total {_dspan} &middot; {_steps_txt}</div><div class="metrics">peak {_mspan}</div>'
-                           f'{_key_numbers(last_cell["results"][1], _step_label(last_name, n_common))}</td>\n')
-    return f'<tr class="grp" data-grp="{group}">{group_row_html}</tr>\n'
+        # folded like a test cell: the verdict line shows, the totals and the measurement open with the model
+        group_row_html += (f'<td class="cell {css}"><details class="grpdet {det_class}"><summary><div class="gsum"><span class="sleft"><span class="pill {css}" title="{_esc_attr(basis)}">{label}</span><span class="code">{code}</span>{_pbadge}</span>{_pills}</div>'
+                           f'{note}</summary><div class="meta">total {_dspan} &middot; {_steps_txt}</div><div class="metrics">peak {_mspan}</div>'
+                           f'{_key_numbers(last_cell["results"][1], _step_label(last_name, n_common))}</details></td>\n')
+    return f'<tr class="{"step" if fold_of else "grp"}" data-grp="{group}">{group_row_html}</tr>\n'
 
 def get_table_rows(result_paths:dict, regression_test_summaries:list[list]) -> str:
     rows = ""    
@@ -1848,6 +1936,15 @@ def get_table_rows(result_paths:dict, regression_test_summaries:list[list]) -> s
         if group and len(model_rows[group]) > 1:
             if summary_row is model_rows[group][0]:
                 rows += get_table_group_row(result_paths, group, model_rows[group], header_row)
+            # steps three levels deep (t406_5_1 ... t406_5_6) show as one row, at the place of the first
+            fold = _fold_key(summary_row[0])
+            if fold:
+                block = [row for row in model_rows[group] if _fold_key(row[0]) == fold]
+                if len(block) > 1:
+                    if summary_row is block[0]:
+                        n_model = get_group_title(group, [row[0] for row in model_rows[group]])[1]
+                        rows += get_table_group_row(result_paths, group, block, header_row, fold_of=(fold, n_model))
+                    continue
         else:
             group = None   # a model with a single test gets no model row, and its row stays as it is
         rows += get_table_regression_test_row(result_paths, summary_row, header_row, group)
@@ -1892,8 +1989,12 @@ def render_regression_test_result_html(version_range:tuple, result_paths:dict, r
               .perf-bad { color:#a32d2d; font-weight:700; }\
               .perf-good { color:#1f6f3f; font-weight:600; }\
               .perfbadge { font-size:10px; font-weight:600; white-space:nowrap; }\
-              .pills { margin-left:auto; display:inline-flex; gap:4px; }\
-              .refpill { display:inline-flex; align-items:center; line-height:1; background:#2d6da3; color:#fff; font-size:10px; font-weight:600; padding:3px 7px; border-radius:9px; letter-spacing:.3px; }\
+              /* status and badges on the left, the ref/perf pills in a corner of their own on the right: in a narrow column they stack instead of dropping to a line below */\
+              summary, .gsum { flex-wrap:nowrap !important; align-items:flex-start !important; }\
+              .tiertag { font-size:10px; font-weight:500; color:#86867e; border:1px solid #d7d7d0; border-radius:9px; padding:1px 6px; margin-left:4px; cursor:help; vertical-align:1px; }\
+              .sleft { display:flex; flex-wrap:wrap; align-items:center; gap:3px 8px; flex:1 1 auto; min-width:0; }\
+              .pills { margin-left:auto; display:inline-flex; flex-wrap:wrap; justify-content:flex-end; gap:3px 4px; flex:0 1 auto; min-width:0; }\
+              .refpill { display:inline-flex; flex:none; white-space:nowrap; align-items:center; line-height:1; background:#2d6da3; color:#fff; font-size:10px; font-weight:600; padding:3px 7px; border-radius:9px; letter-spacing:.3px; }\
               .refpill.noted { cursor:help; box-shadow:0 0 0 1.5px #cfe0ef; } .refpill.noted::after { content:\"\\2009*\"; }\
               /* alleen tijd/geheugen-basislijn, geen referentiewaarde: doffer dan de echte ref-pil */\
               .refpill.perfref { background:#8fa9bd; cursor:help; }\
@@ -1906,12 +2007,14 @@ def render_regression_test_result_html(version_range:tuple, result_paths:dict, r
               .colpreset { border:0; background:transparent; color:#534ab7; font:inherit; font-size:11.5px; cursor:pointer; text-decoration:underline; margin-left:2px; }\
               .legend { color:#86867e; font-size:11.5px; margin:-6px 0 14px; } .legend .refpill { font-size:9px; padding:2px 6px; }\
               /* model row above its steps: the steps are only hidden by the script (class collapsed), so without it every row shows */\
-              tr.grp td { border-top:1.5px solid #d7d7d0; }\
               tr.grp td.testname button { font-weight:600; }\
-              tr.grp td.testname button::before { content:\"\\25BE\\00a0\"; color:#86867e; } tr.grp.collapsed td.testname button::before { content:\"\\25B8\\00a0\"; }\
-              tr.step td.testname { padding-left:26px; }\
+              table.report td.testname { vertical-align:middle; }\
+              /* a model name stands in line with the other tests (a click on it shows the steps); its steps indent, with a thin line down from the model, the code grey */\
+              tr.step td.testname { padding-left:24px; background:linear-gradient(#d7d7d0,#d7d7d0) no-repeat 14px 0 / 1px 100%; }\
+              tr.step td.testname button { font-weight:400; } td.testname .scode { color:#86867e; margin-right:4px; }\
               tr.step.collapsed { display:none; }\
-              .gsum { display:flex; align-items:center; flex-wrap:wrap; gap:3px 8px; }\
+              .gsum { display:flex; align-items:center; flex-wrap:wrap; gap:3px 8px; } details.grpdet > summary { display:block; }\
+              td.testname .gsub { font-weight:400; font-style:italic; color:#86867e; font-size:11px; white-space:normal; max-width:300px; margin-top:3px; } tr.grp.collapsed td.testname .gsub { display:none; }\
               .gnote, .gmore, .gpart { color:#6b6b64; font-size:11.5px; } .gnote { margin-top:4px; } .gpart { color:#7a5c00; cursor:help; }\
             </style>\
             <style id="colhide"></style>\
@@ -1963,13 +2066,18 @@ def render_regression_test_result_html(version_range:tuple, result_paths:dict, r
                     if (persist) { try { localStorage.setItem("geodms_hidden_cols", JSON.stringify(HIDDEN_COLS)); } catch (e) {} }\
                     _apply_groups();\
                 }\
-                /* A model row (tr.grp) sits above its step rows (tr.step); both carry data-grp. The steps are collapsed here and not in the markup, so a page without script shows every row. A model opens by itself when a step has a cell marked attn (not green, or off its baseline in time or memory) in a column that is shown; a click on the model name overrides that for the rest of the visit. */\
+                /* A model row (tr.grp) sits above its step rows (tr.step); both carry data-grp. The steps are collapsed here and not in the markup, so a page without script shows every row. Every model starts closed: its row shows per version the worst verdict of its steps and the memory and time badges of the whole, and a click on its name opens the totals and the steps. Opening by itself on a red or slower step kept t405 and t641 open for good, on failures of 16.0.5 and slowdowns of old builds. */\
                 function _grp_set(g, collapsed) {\
                     var rows = document.getElementsByTagName("tr");\
                     for (var i = 0; i < rows.length; i++) {\
                         if (rows[i].getAttribute("data-grp") !== g) { continue; }\
                         rows[i].classList.toggle("collapsed", collapsed);\
-                        if (rows[i].classList.contains("grp")) { rows[i].getElementsByTagName("button")[0].setAttribute("aria-expanded", collapsed ? "false" : "true"); }\
+                        if (rows[i].classList.contains("grp")) {\
+                            rows[i].getElementsByTagName("button")[0].setAttribute("aria-expanded", collapsed ? "false" : "true");\
+                            /* the model cells fold with their steps: open model = totals and measurement shown */\
+                            var dets = rows[i].getElementsByClassName("grpdet");\
+                            for (var d = 0; d < dets.length; d++) { if (collapsed) { dets[d].removeAttribute("open"); } else { dets[d].setAttribute("open", ""); } }\
+                        }\
                     }\
                 }\
                 function toggle_group(g) {\
@@ -1980,16 +2088,9 @@ def render_regression_test_result_html(version_range:tuple, result_paths:dict, r
                     GRP_TOUCHED[g] = true; _grp_set(g, !collapsed);\
                 }\
                 function _apply_groups() {\
-                    var rows = document.getElementsByTagName("tr"); var attn = {}; var seen = {};\
-                    for (var i = 0; i < rows.length; i++) {\
-                        var g = rows[i].getAttribute("data-grp");\
-                        if (g === null) { continue; }\
-                        seen[g] = true;\
-                        if (!rows[i].classList.contains("step")) { continue; }\
-                        var cells = rows[i].getElementsByClassName("attn");\
-                        for (var j = 0; j < cells.length; j++) { if (!COL_OFF[cells[j].cellIndex]) { attn[g] = true; } }\
-                    }\
-                    for (var k in seen) { if (!GRP_TOUCHED[k]) { _grp_set(k, !attn[k]); } }\
+                    var rows = document.getElementsByTagName("tr"); var seen = {};\
+                    for (var i = 0; i < rows.length; i++) { var g = rows[i].getAttribute("data-grp"); if (g !== null) { seen[g] = true; } }\
+                    for (var k in seen) { if (!GRP_TOUCHED[k]) { _grp_set(k, true); } }\
                 }\
                 function toggle_col(t) { HIDDEN_COLS[t] = !HIDDEN_COLS[t]; _apply_col_hide(true); }\
                 function show_all_cols() { HIDDEN_COLS = {}; _apply_col_hide(true); }\
@@ -1997,7 +2098,7 @@ def render_regression_test_result_html(version_range:tuple, result_paths:dict, r
                 window.addEventListener("DOMContentLoaded", function () { _apply_col_hide(false); });\
             </script>\
             @@@TOGGLE_BAR@@@\
-            <div class="legend"><span class="refpill">ref</span> = run the result reference values were captured from &middot; <span class="refpill perfref">perf</span> = run that timing and memory are compared with &middot; <span class="flag">&#9650;</span> = result reference changes here &middot; mem/dur badge = vs the perf run, red worse, green better &middot; &Delta; line = changed since the previous version, not a failure &middot; model row = its steps together: total duration, highest memory, worst verdict; click its name to show or hide the steps, which open by themselves when one is red, orange or off its baseline &middot; hover for details</div>\
+            <div class="legend"><span class="refpill">ref</span> = run the result reference values were captured from &middot; <span class="refpill perfref">perf</span> = run that timing and memory are compared with &middot; <span class="flag">&#9650;</span> = result reference changes here &middot; mem/dur badge = vs the perf run, red worse, green better &middot; &Delta; line = changed since the previous version, not a failure &middot; model row = its steps together: total duration, highest memory, worst verdict; click its name to show or hide its totals and steps, closed at first &middot; hover for details</div>\
             <table class="report">\
                 @@@TABLE_CONTENT@@@\
             </Table>\
