@@ -191,7 +191,7 @@ container BaseData: using = "Classifications;Units;Geography;ModelParameters"
 			unit<UInt32> RandBebouwdGebied := dms_split_polygon(GroteKern/geometry)
 			, Descr = "De vlakken van de grote kernen, los van elkaar, met de rand van het stedelijke vrijstaande pakket eromheen; dezelfde opbouw als de buffers rond de bebouwde gebieden in SourceData/RegioIndelingen."
 			{
-				attribute<rdc_meter> Buffer (poly) := dms_buffer_multi_polygon(geometry, float64(/ModelParameters/Wonen/StedelijkVrijstaandEGVS_UrbanContourBuffer / 1[meter]), 4b);
+				attribute<rdc_meter> Buffer (poly) := =BufferMultiPolygon+'(geometry, float64(/ModelParameters/Wonen/StedelijkVrijstaandEGVS_UrbanContourBuffer / 1[meter]), 4b)';
 			}
 			attribute<Bool>   Calc_BebouwdGebiedMetRand  (AdminDomain) := IsDefined(poly2grid(RandBebouwdGebied/Buffer, AdminDomain)), Descr = "De grote kernen met hun rand, vergrid; de buffer bevat het vlak zelf. Het bufferen kost ruim een halve minuut, daarom ontkoppeld.";
 			parameter<String> FileName_BebouwdGebiedMetRand            := '%LocalDataProjDir%/BaseData/Omgeving/BebouwdGebiedMetRand_'+/ModelParameters/BegrenzingBebouwdGebied_jaar+'_'+string(uint32(/ModelParameters/Wonen/StedelijkVrijstaandEGVS_UrbanContourBuffer / 1[meter]))+'m_kern'+string(uint32(/ModelParameters/Wonen/StedelijkVrijstaandEGVS_MinimumInwonersKern))+'_'+/ModelParameters/StudyArea+'_'+/ModelParameters/Advanced/AdminDomain_ref+'.tif', Descr = "Het pad zonder hash; DecoupledFile_T zet de hash erin en geeft het pad door als StorageFile.";

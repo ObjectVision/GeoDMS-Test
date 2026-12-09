@@ -471,13 +471,13 @@ def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression
     # StandAllocatieOntkoppeld and VariantDataOntkoppeld are TRUE, so 2050 reads the 2040 state from
     # its tifs. The 2026 source data (RSopen, RS_Landbouw, RSopen_Priv) has its own folder, so t641
     # keeps its 2025 data. Its MMD stores have the form of GeoDMS 20.29, data files with the
-    # extension .mmddata (GeoDMS #1349), which an older build cannot read; a build from 20.24 (the
+    # extension .mmddata (GeoDMS #1349), which an older build cannot read; a build from 20.20 (the
     # config demands it) to 20.28 reads RSopen_v2026H2_pre2029 instead, the same files under their
     # old names, which batch/make_pre2029_data.py makes with hard links.
     # t642 is the small sibling: the same chain and measurement for the province of Noord-Holland
     # (ModelParameters/StudyArea via GEODMS_Overridable_Test_StudyArea), in its own project folder,
     # so that it fits in every round; t643 is the national test of the heavy tier (-heavy).
-    _RSOPEN_2026_MIN_VERSION = (20, 24, 0)
+    _RSOPEN_2026_MIN_VERSION = (20, 20, 0)
     # GeoDMS #1349: builds before 20.29 read the copy of the source data with the old MMD file names.
     _MMD_DATA_SUFFIX = "_pre2029" if _vm and tuple(int(g) for g in _vm.groups()) < (20, 29, 0) else ""
 

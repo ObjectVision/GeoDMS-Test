@@ -64,7 +64,7 @@ Release build lands in `<repo>/bin/Release/x64`). Known machines:
 # Source data for builds before 20.29
 
 The RSopen v2026.12 and network model source data (t642, t643, t406, t407) have
-the MMD file names of GeoDMS 20.29 (`.mmddata`, GeoDMS #1349). Builds 20.24 to
+the MMD file names of GeoDMS 20.29 (`.mmddata`, GeoDMS #1349). Builds 20.20 (RSopen) or 20.28 (network model) to
 20.28 read `_pre2029` copies with the old names, which full.py selects by
 version. Make them once per machine, and again after every new copy of the data:
 

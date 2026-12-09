@@ -15,8 +15,10 @@
 //
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-container RSopen : IntegrityCheck = "=GeoDMSVersion() >= 20.24 ? 'TRUE' : 'Deze_error_geeft_aan_dat_je_een_nieuwere_GeoDMS_versie_moet_gebruiken'" //vanwege dms_buffer_multi_polygon, phasecontainer,
+container RSopen : IntegrityCheck = "=GeoDMSVersion() >= 20.20 ? 'TRUE' : 'Deze_error_geeft_aan_dat_je_een_nieuwere_GeoDMS_versie_moet_gebruiken'" // GeoDMS-Test: 20.24 in v2026.12 (dms_buffer_multi_polygon); before 20.24 the buffers use geos_buffer_multi_polygon, see BufferMultiPolygon. Before 20.20 the other dms_ polygon operators (union, split_union, difference, overlay, polygon_connectivity) are missing too
 {
+	parameter<string> BufferMultiPolygon := GeoDMSVersion() >= 20.24 ? 'dms_buffer_multi_polygon' : 'geos_buffer_multi_polygon', Descr = "GeoDMS-Test: the buffer operator of every buffer in RSopen, called through a string so that a build without dms_buffer_multi_polygon (before 20.24.0) never parses that name. From 20.24 RSopen computes as v2026.12; before, geos_buffer_multi_polygon takes the same arguments but reads invalid polygons differently.";
+
 	#include <../main/Units.dms>
 	#include <../main/Geography.dms>
 	container geometries

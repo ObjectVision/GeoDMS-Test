@@ -47,8 +47,8 @@ _HEAVY_L_SKIP_NOTE = {
 _MIN_VERSION_NOTE = {
     "t406": ((20, 28, 0), "not run on this build: the network model config demands GeoDMS 20.28 or newer (pareto_optimal_eps)"),
     "t407": ((20, 28, 0), "not run on this build: the network model config demands GeoDMS 20.28 or newer (pareto_optimal_eps)"),
-    "t642": ((20, 24, 0), "not run on this build: the RSopen v2026.12 config demands GeoDMS 20.24 or newer"),
-    "t643": ((20, 24, 0), "not run on this build: the RSopen v2026.12 config demands GeoDMS 20.24 or newer"),
+    "t642": ((20, 20, 0), "not run on this build: the RSopen v2026.12 test copy demands GeoDMS 20.20 or newer (the dms_ polygon operators; before 20.24 its buffers use geos_buffer_multi_polygon)"),
+    "t643": ((20, 20, 0), "not run on this build: the RSopen v2026.12 test copy demands GeoDMS 20.20 or newer (the dms_ polygon operators; before 20.24 its buffers use geos_buffer_multi_polygon)"),
     "t612": ((17, 0, 0), "not run on this build: the LandUseModelling v2026.12 config demands GeoDMS 17 or newer (16.0.5 cannot read two of its tifs)"),
 }
 
@@ -399,7 +399,7 @@ _TEST_TITLES = {
     "t010": "Operators", "t020": "Polygons", "t050": "Shapefile", "t060": "BAG gpkg",
     "t100": "Connect", "t101": "OD pc4", "t102": "OD pc6", "t151": "BL-RD",
     "t200": "Poly2Grid", "t300": "XML", "t301": "BAG type",
-    "t410": "NetworkModel EU", "t611": "RS-1", "t612": "LandUseModelling", "t710": "2UP", "t720": "2BURP", "t810": "LUISA",
+    "t410": "NetworkModel EU", "t611": "RS-1", "t612": "RS-1 2026", "t710": "2UP", "t720": "2BURP", "t810": "LUISA",
     "t910": "CUSA2", "t1630": "GUI expand", "t1640": "GUI info", "t1642": "GUI group_by",
     "t1742": "Statistics", "t2000": "Hestia",
 }

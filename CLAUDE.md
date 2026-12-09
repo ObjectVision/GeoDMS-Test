@@ -304,7 +304,7 @@ rood staan.
   have that form, so builds before 20.29 read `<folder>_pre2029` copies with the
   old names (`_MMD_DATA_SUFFIX` in full.py), made with hard links by
   `batch/make_pre2029_data.py`. Never write into a `_pre2029` folder: a hard link
-  changes the original too. Floors: RSopen 20.24, network model 20.28
+  changes the original too. Floors: RSopen 20.20 (before 20.24 its buffers use geos_, via `BufferMultiPolygon`), network model 20.28
   (`_MIN_VERSION_NOTE` in regression.py).
 - The report scripts (`profiler.py`, `regression.py`) are bundled in `batch/generic/`.
 
