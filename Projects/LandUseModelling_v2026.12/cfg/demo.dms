@@ -1,0 +1,148 @@
+// /////////////////////////////////////////////////////////////////////////////////////////////////
+//                                                                                                //
+//                 Configuration Land Use Scanner - Student Edition                               //
+//                          using GeoDMS version 14.14 or newer                                   //
+//                                                                                                //
+//                                July 2004 - May 2026                                            //
+//                                                                                                //
+//                            Vrije Universiteit Amsterdam                                        //
+//                            Spatial Information Laboratory                                      //
+//                Dr. Jasper Dekkers & Dr. Eric Koomen & Jip Claassens                            //
+//                                                                                                //
+// /////////////////////////////////////////////////////////////////////////////////////////////////
+//                                                                                                //
+// This is the base file for the configuration                                                    //
+//                                                                                                //
+// Using include-statements, this file refers to the dms-files with:                              //
+// - Units                                                                            (Units.dms) //
+// - Geography                                                                    (Geography.dms) //
+// - Classifications                                                        (Classifications.dms) //
+// - Cuurent landuse (landuse, thematic_maps, policy_maps, DistanceDecay) (Current_situation.dms) //
+// - Components for determining future landuse                           (ScenarioComponents.dms) //
+// - Algorithms procedures (continuous & discrete)                                (Templates.dms) //
+// - Simulations for future landuse                                             (Simulations.dms) //
+//                                                                                                //
+// /////////////////////////////////////////////////////////////////////////////////////////////////
+
+container LUS_Demo: IntegrityCheck = "GeoDMSVersion() >= 17.0"
+{
+	unit<SPoint> domain := =ModelParameters/ModelResolution == '100m' ? 'Geography/rdc_100m' : 'Geography/rdc_500m', IsHidden = "true";
+
+	container ModelParameters : using = "Units"
+	{
+		parameter<string>    ModelResolution     := '100m'; // '100m' '500m'
+		parameter<bool>      EnableBackgroundMap := TRUE; // TRUE FALSE
+		parameter<string>    RegioUnit_str       := 'RandstadIntermediatePeripheral'; // RandstadIntermediatePeripheral Provincie
+		
+		unit<UInt32>         RegioUnit           := ='Geography/RegionalUnits/'+RegioUnit_str;
+		
+		container Advanced : IsHidden = "true"
+		{
+			parameter<Year>          StartYear       := 2022[year], IntegrityCheck = "StartYear >= ClaimsBaseYear && StartYear < ModelYear";
+			parameter<Year>          ModelYear       := 2050[year], IntegrityCheck = "ModelYear <= max(ClaimYears/ClaimYear)", Descr = "A claim year from the sheet Years of LUS_demo_additionalclaims.xlsx, or a year in between.";
+			unit<uint32>             ClaimsFileYears := /Scenario_Components/Regional_Demand/Read_Excel/Years, Descr = "The sheet Years of LUS_demo_additionalclaims.xlsx: the base year of the claims (role base) and the years for which it gives cumulative claims (role claim).";
+			parameter<Year>          ClaimsBaseYear  := value(max(ClaimsFileYears/role == 'base' ? float32(ClaimsFileYears/year) : 0f), Year), IntegrityCheck = "sum(uint32(ClaimsFileYears/role == 'base')) == 1", Descr = "The claims in LUS_demo_additionalclaims.xlsx are cumulative from this year, read from its sheet Years.";
+			unit<uint32>             ClaimYears      := select_with_org_rel(ClaimsFileYears/role == 'claim'), Descr = "The years for which LUS_demo_additionalclaims.xlsx gives the cumulative additional claims since ClaimsBaseYear, in the columns <scenario>_<year>, in ascending order."
+			{
+				attribute<Year>    ClaimYear   := value(float32(ClaimsFileYears/year[org_rel]), Year);
+				attribute<String>  name        := string(uint16(ClaimYear));
+				attribute<Year>    PrevYear    := id(.) == 0 ? ClaimsBaseYear : ClaimYear[sub_or_null(id(.), 1)], IntegrityCheck = "ClaimYear > PrevYear", Descr = "The year before this claim year in which the cumulative claim is known: the previous claim year, or the base year (claim 0).";
+				attribute<Year>    NextYear    := ClaimYear[id(.) + 1], Descr = "The next claim year; none for the last one.";
+				attribute<float32> AtModelYear := ModelYear <= ClaimYear ? max_elem(float32(ModelYear - PrevYear) / float32(ClaimYear - PrevYear), 0f) : MakeDefined(max_elem(float32(NextYear - ModelYear) / float32(NextYear - ClaimYear), 0f), 0f), Descr = "Weight of this claim year in the cumulative claim at ModelYear, linear between the claim years.";
+				attribute<float32> AtStartYear := StartYear <= ClaimYear ? max_elem(float32(StartYear - PrevYear) / float32(ClaimYear - PrevYear), 0f) : MakeDefined(max_elem(float32(NextYear - StartYear) / float32(NextYear - ClaimYear), 0f), 0f), Descr = "Weight of this claim year in the cumulative claim at StartYear.";
+				attribute<float32> Weight      := AtModelYear - AtStartYear, Descr = "Weight of the cumulative claim of this year in the claim from StartYear to ModelYear: the claim at ModelYear minus the claim at StartYear.";
+			}
+			parameter<IterRange>     NrOfIterations  := 200[IterRange], Descr = "Number of balancing iterations. The loop always runs all of them, because GeoDMS does not use the stop criterion in the iteration template, so this number decides how closely the claims are met.";
+			parameter<float32>       MinFreeShareDiscrete := 0.5f, Descr = "A cell takes part in the discrete allocation only if at least this share of it is free land, not taken by water, infrastructure or another exogenous use. With 0.5 every cell gets the use that covers most of it, so cells that are mostly water, along coasts and on dikes, stay water.";
+			parameter<float32>       OverrelaxationFactor := 1.9f, Descr = "Power on the correction of the balancing factors per iteration. 1 is formula (6b') of Hilferink & Rietveld (1999). A value between 1 and 2 finds the same solution in fewer iterations (overrelaxation of iterative proportional fitting); 2 or more can make the balancing diverge.";
+			parameter<claimHa>       MaxTotalDeviation := 100[claimHa], Descr = "The last iteration counts as converged if the total deviation of the claims is below this value. 100 ha is about 1% of the smallest claim of a land-use type in the delivered scenarios.";
+			parameter<Meter>         ProvinceEdge    := ModelResolution == '100m' ? 100[Meter] : 500[Meter], Descr = "A cell with its midpoint just outside all provinces gets the province within this distance. It equals the cell size, so that it reaches every cell that is partly within a province.";
+			parameter<m2_Eur>        BetaFactor      := 1[m2_Eur];
+			
+			unit<uint8> Scenarios : nrofrows = 5
+			{
+				attribute<string> name       : ['A1_GE','A1_GE_Policy','A2_TM','B1_SE','B2_RC'];
+				attribute<string> name_short : ['A1','A1_Policy','A2','B1','B2'];
+			}
+		}
+	}
+	
+	#include <ConfigSettings.dms>
+	#include <Units.dms>
+	#include <Geography.dms>
+	#include <Classifications.dms>
+	#include <Templates.dms>
+	#include <Current_situation.dms>
+	#include <ScenarioComponents.dms>
+	#include <Simulations.dms>
+	
+	container Final_Results : IsHidden = "true"
+	{
+		attribute <Classifications/LUclasses> A1_GE_Discr        (domain) := Simulations/A1_GE/Results/Discrete/LandUse/Model;
+		attribute <Classifications/LUclasses> A1_GE_Cont         (domain) := Simulations/A1_GE/Results/Continuous/LandUse/predominant;
+		attribute <Classifications/LUclasses> A1_GE_Policy_Discr (domain) := Simulations/A1_GE_Policy/Results/Discrete/LandUse/Model;
+		attribute <Classifications/LUclasses> A1_GE_Policy_Cont  (domain) := Simulations/A1_GE_Policy/Results/Continuous/LandUse/predominant;
+		attribute <Classifications/LUclasses> A2_TM_Discr        (domain) := Simulations/A2_TM/Results/Discrete/LandUse/Model;
+		attribute <Classifications/LUclasses> A2_TM_Cont         (domain) := Simulations/A2_TM/Results/Continuous/LandUse/predominant;
+		attribute <Classifications/LUclasses> B1_SE_Discr        (domain) := Simulations/B1_SE/Results/Discrete/LandUse/Model;
+		attribute <Classifications/LUclasses> B1_SE_Cont         (domain) := Simulations/B1_SE/Results/Continuous/LandUse/predominant;
+		attribute <Classifications/LUclasses> B2_RC_Discr        (domain) := Simulations/B2_RC/Results/Discrete/LandUse/Model;
+		attribute <Classifications/LUclasses> B2_RC_Cont         (domain) := Simulations/B2_RC/Results/Continuous/LandUse/predominant;
+	}
+	
+	#include <../../../../Regression/cfg/generic/TestResult.dms>
+
+	// GeoDMS-Test t612: A1_GE (weights on the thematic maps) and B2_RC (weights on the policy maps),
+	// each with the discrete allocation and the continuous one (logit with IPF balancing), cell by
+	// cell against the maps of %TestRefDir%/t612. See Projects/LandUseModelling_v2026.12/README.md.
+	container t612_LandUseModelling_results_test
+	{
+		attribute<Classifications/LUclasses> A1_GE_Discr_calculated (domain) := Final_Results/A1_GE_Discr;
+		attribute<Classifications/LUclasses> A1_GE_Discr_recorded   (domain) : StorageName = "%TestRefDir%/t612/A1_GE_Discr.tif", StorageReadOnly = "True";
+		parameter<uint32> A1_GE_Discr_diff := #domain - sum(uint32(MakeDefined(A1_GE_Discr_calculated == A1_GE_Discr_recorded, false)));
+
+		attribute<Classifications/LUclasses> A1_GE_Cont_calculated (domain) := Final_Results/A1_GE_Cont;
+		attribute<Classifications/LUclasses> A1_GE_Cont_recorded   (domain) : StorageName = "%TestRefDir%/t612/A1_GE_Cont.tif", StorageReadOnly = "True";
+		parameter<uint32> A1_GE_Cont_diff := #domain - sum(uint32(MakeDefined(A1_GE_Cont_calculated == A1_GE_Cont_recorded, false)));
+
+		attribute<Classifications/LUclasses> B2_RC_Discr_calculated (domain) := Final_Results/B2_RC_Discr;
+		attribute<Classifications/LUclasses> B2_RC_Discr_recorded   (domain) : StorageName = "%TestRefDir%/t612/B2_RC_Discr.tif", StorageReadOnly = "True";
+		parameter<uint32> B2_RC_Discr_diff := #domain - sum(uint32(MakeDefined(B2_RC_Discr_calculated == B2_RC_Discr_recorded, false)));
+
+		attribute<Classifications/LUclasses> B2_RC_Cont_calculated (domain) := Final_Results/B2_RC_Cont;
+		attribute<Classifications/LUclasses> B2_RC_Cont_recorded   (domain) : StorageName = "%TestRefDir%/t612/B2_RC_Cont.tif", StorageReadOnly = "True";
+		parameter<uint32> B2_RC_Cont_diff := #domain - sum(uint32(MakeDefined(B2_RC_Cont_calculated == B2_RC_Cont_recorded, false)));
+
+		parameter<string> TempDir                  := '%LocalDataDir%/Regression/log';
+		parameter<string> results_folder_filename  := TempDir + '/results_folder.txt';
+		parameter<string> results_folder           :  StorageName = "= results_folder_filename", StorageType = "str";
+
+		// --- structured MEASUREMENT (raw counts; the report judges, see TEST_OUTPUT_STANDARD.md) ---
+		container m_A1_GE_Discr := TestResult/metric('A1_GE discrete cells', 'cells', #domain, A1_GE_Discr_diff);
+		container m_A1_GE_Cont := TestResult/metric('A1_GE continuous cells', 'cells', #domain, A1_GE_Cont_diff);
+		container m_B2_RC_Discr := TestResult/metric('B2_RC discrete cells', 'cells', #domain, B2_RC_Discr_diff);
+		container m_B2_RC_Cont := TestResult/metric('B2_RC continuous cells', 'cells', #domain, B2_RC_Cont_diff);
+
+		parameter<string> result_json :=
+			'{"schema":2,"test":"t612","kind":"reference_comparison"'
+			+ ',"title":"LandUseModelling v2026.12 - allocation of A1_GE and B2_RC (discrete & continuous)"'
+			+ ',"compared":"discrete & continuous land use on a 100m grid"'
+			+ ',"reference":{"source":"TestReferenceFiles","compare":"cell","path":"%TestRefDir%/t612/*.tif"}'
+			+ ',"metrics":[' + m_A1_GE_Discr/result + ',' + m_A1_GE_Cont/result + ',' + m_B2_RC_Discr/result + ',' + m_B2_RC_Cont/result + ']'
+			+ '}'
+		,	StorageType = "str"
+		,	StorageName = "= results_folder + '/t612_LandUseModelling_results_test.result.json'";
+
+		// Run by hand to record the references (GeoDmsRun <cfg> t612_LandUseModelling_results_test/RecordReferences);
+		// copy the tifs to %TestRefDir%/t612 after checking them against another build.
+		container RecordReferences
+		{
+			attribute<Classifications/LUclasses> A1_GE_Discr (domain) := Final_Results/A1_GE_Discr, StorageName = "%LocalDataDir%/Regression/t612_references/A1_GE_Discr.tif", StorageType = "gdalwrite.grid";
+			attribute<Classifications/LUclasses> A1_GE_Cont (domain) := Final_Results/A1_GE_Cont, StorageName = "%LocalDataDir%/Regression/t612_references/A1_GE_Cont.tif", StorageType = "gdalwrite.grid";
+			attribute<Classifications/LUclasses> B2_RC_Discr (domain) := Final_Results/B2_RC_Discr, StorageName = "%LocalDataDir%/Regression/t612_references/B2_RC_Discr.tif", StorageType = "gdalwrite.grid";
+			attribute<Classifications/LUclasses> B2_RC_Cont (domain) := Final_Results/B2_RC_Cont, StorageName = "%LocalDataDir%/Regression/t612_references/B2_RC_Cont.tif", StorageType = "gdalwrite.grid";
+		}
+	}
+
+	#include<ExportSettings.dms>
+}

@@ -1,0 +1,135 @@
+// ///////////////////////////////////////////////////////////////////////////////////////
+//                                                                                      //
+//                 Configuration Land Use Scanner - Student Edition                     //
+//                          using GeoDMS version 7.130 or newer                         //
+//                                                                                      //
+//                           Vrije Universiteit Amsterdam                               //
+//                               July 2004 - January 2024                               //
+//                                                                                      //
+// ///////////////////////////////////////////////////////////////////////////////////////
+//                                                                                      //
+// This DMS-file is being referred to by Demo.dms                                       //
+//                                                                                      //
+// ///////////////////////////////////////////////////////////////////////////////////////
+//                                                                                      //
+// This file refers using include-statements to the dms-files with:                     //
+// * The claims of the spatial scenario's (Corop, Lei14, Provincial and National level) //
+//     - RstIntPer_A1.dms                                                               //
+//     - RstIntPer_A2.dms                                                               //
+//     - RstIntPer_B1.dms                                                               //
+//     - RstIntPer_B2.dms                                                               //
+// * The four spatial scenario's                                                        //
+//     - A1_GE.dms                                                                      //
+//     - A2_TM.dms                                                                      //
+//     - B1_SE.dms                                                                      //
+//     - B2_RC.dms                                                                      //
+// * The exogenous developments                                                         //
+// * Flood risk calculations                                                            //
+//                                                                                      //
+// ///////////////////////////////////////////////////////////////////////////////////////
+
+container Scenario_Components
+:	Using  = "Units;Geography;Classifications;ModelParameters;Geography/RegionalUnits"
+{
+	container Local_Suitability
+	: Using = "Current_situation/current_landuse;Current_situation/policy_maps;Current_situation/Distance_decay"
+	, Descr = "In these container the user can change the weights for the suitability factors per land-use type for each scenario."
+	{
+		#include <A1.dms>
+		#include <A1_Policy.dms>
+		#include <A2.dms>
+		#include <B1.dms>
+		#include <B2.dms>
+	}
+	
+	container Regional_Demand := 
+			for_each_ne(
+				ModelParameters/Advanced/Scenarios/name
+				, 'Templates/Claims_per_Scenario_T('+quote(ModelParameters/Advanced/Scenarios/name_short)+')'
+			),	Source = "Future land use demand: cumulative additional claims per province since the base year 2022, for 2030, 2040 and 2050 (sheet Years of the claims file), from the WLO 2025 of the Netherlands Environmental Assessment Agency (PBL): A1 and B1 follow scenario Hoog, A2 and B2 scenario Laag; A follows the exploration Uitleg, B the exploration Verdichting. Nature follows the Nature Network Netherlands and the Nature Outlook; agriculture takes the rest in each province. See the sheet Explanation of the claims file."
+	{
+		container Read_Excel 
+		: StorageName = "%LUSDemo2026_DataDir%/Scenarioclaims/LUS_demo_additionalclaims.xlsx"
+		, StorageType = "gdal.vect"
+		, isHidden = "True"
+		{
+			unit<uint32> Years;
+			unit<uint32> Residential;
+			unit<uint32> Industrial;
+			unit<uint32> Recreation;
+			unit<uint32> Nature;
+			unit<uint32> Buildinglot;
+			unit<uint32> Agriculture;
+		}
+	}
+	
+	container Exogenous_Landuse : Descr = "Reference to exogenous developments (e.g. proposed roads or railway lines) can be included here. Spatial representations of such developments are, however, not included in this demo"
+	{
+		container Exogenous_developments : isHidden = "True"
+		{
+			attribute<Ha> infrastructure (domain) := current_situation/current_landuse/infrastructure;
+			attribute<Ha> water          (domain) := current_situation/current_landuse/water;
+			attribute<Ha> exterior       (domain) := current_situation/current_landuse/exterior;
+		}
+		container A1_GE: Descr = "Exogenous claims for A1"
+		{
+			attribute<Ha> infrastructure (domain):= Exogenous_developments/infrastructure;
+			attribute<Ha> water          (domain):= Exogenous_developments/water;
+			attribute<Ha> exterior       (domain):= Exogenous_developments/exterior;
+		}
+		
+		container A1_GE_Policy : Descr = "Exogenous claims for A1"
+		{
+			attribute<Ha> infrastructure (domain):= Exogenous_developments/infrastructure;
+			attribute<Ha> water          (domain):= Exogenous_developments/water;
+			attribute<Ha> exterior       (domain):= Exogenous_developments/exterior;
+		}
+		
+		container A2_TM: Descr = "Exogenous claims for A2"
+		{
+			attribute<Ha> infrastructure (domain):= Exogenous_developments/infrastructure;
+			attribute<Ha> water          (domain):= Exogenous_developments/water;
+			attribute<Ha> exterior       (domain):= Exogenous_developments/exterior;
+		}
+		
+		container B1_SE: Descr = "Exogenous claims for B1"
+		{
+			attribute<Ha> infrastructure (domain):= Exogenous_developments/infrastructure;
+			attribute<Ha> water          (domain):= Exogenous_developments/water;
+			attribute<Ha> exterior       (domain):= Exogenous_developments/exterior;
+		}
+		
+		container B2_RC: Descr = "Exogenous claims for B2"
+		{
+			attribute<Ha> infrastructure (domain):= Exogenous_developments/infrastructure;
+			attribute<Ha> water          (domain):= Exogenous_developments/water;
+			attribute<Ha> exterior       (domain):= Exogenous_developments/exterior;
+		}
+	}
+	container Floodrisk: isHidden = "True"
+	{
+		unit<uint32> DamageFactors 
+		: 	StorageName = "%LUSDemo2026_DataDir%/DamageFactors.csv"
+		,	StorageType = "gdal.vect"
+		{
+		// this empty attribute is required to provide a tree item where the damage factors can be listed from the table that is read from the csv file specified above
+		}
+
+	//	============= LAND USE SPECIFIC CALCULATIONS
+		container Curr
+		{
+			container DepthDataFactors:= 
+				for_each_nedv(
+					ggModel/Name
+					, 'interpolate_linear(Current_Situation/Thematic_maps/Safety/floodWaterdepth, DamageFactors/Depth[Meter], Float32(DamageFactors/'+ggModel/Name+'))[float32]'
+					, domain
+					, Float32
+				);
+				
+			attribute<LUclasses> LandUse (domain) := Current_situation/current_landuse/predominant;
+			attribute<mEur_Ha>   Damage  (domain) := ='switch('+asItemList('case(LandUse == value('+String(ID(LUclasses))+', LUclasses), DepthDataFactors/'+LUclasses/Name+')')+', 0f) * LUclasses/MaxDamagePerHa[LandUse]';
+
+			attribute<mEur>      DamagePerDikeRing (RegionalUnits/DijkRing):= Sum(Damage * 1[Ha],RegionalUnits/DijkRing/per_domain);
+		}
+	}
+}

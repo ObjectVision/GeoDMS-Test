@@ -1,0 +1,114 @@
+// ///////////////////////////////////////////////////////////////////////////////////////
+//                                                                                      //
+//                 Configuration Land Use Scanner - Student Edition                     //
+//                          using GeoDMS version 7.130 or newer                         //
+//                                                                                      //
+//                           Vrije Universiteit Amsterdam                               //
+//                               July 2004 - January 2024                               //
+//                                                                                      //
+// ///////////////////////////////////////////////////////////////////////////////////////
+//                                                                                      //
+// This DMS-file is being referred to by Present.dms                                    //
+//                                                                                      //
+// ///////////////////////////////////////////////////////////////////////////////////////
+//                                                                                      //
+// In this configurationfile the dms-trees for current policy maps are worked out:      //
+//                                                                                      //
+// * policy_maps                                                                        //
+//     - Current policy_maps                                                            //
+//     - New map of the Netherlands 2005 (collection of community plans)                //
+//     - ICES industrial_map                                                            //
+//     - Balanskaart 2010                                                               //
+//     - Plankaart 2030                                                                 //
+// * Nature and landscape policy_maps                                                   //
+//                                                                                      //
+// ///////////////////////////////////////////////////////////////////////////////////////
+
+container Policy_maps
+{
+	container Spatial_plans
+	{
+		container Impl: isHidden = "True"
+		{
+			attribute<bool> residential (rdc_100m)
+			:	Descr       = "residential"
+			,	StorageName = "%LUSDemo2026_DataDir%/Current_situation/policy_maps/space/SpatialPlans_residential.tif";
+			attribute<uint8> industrial (rdc_100m)
+			:	Descr       = "industrial"
+			,	StorageName = "%LUSDemo2026_DataDir%/Current_situation/policy_maps/space/spatialplans_industrial.tif";
+			attribute<bool> recreation (rdc_500m)
+			:	Descr       = "recreation"
+			,	Source      = "Concrete recreation (i.e. bungalows, theme parks etc.) spatial plans (long-term, medium-term & short-term together): Nieuwe Kaart van Nederland (New Map of the Netherlands); revised by SPINlab-VU University Amsterdam"
+			,	StorageName = "%LUSDemo2026_DataDir%/Current_situation/policy_maps/space/recreation_municipalities_hard_nkvnl.tif";
+		}
+		
+		attribute<bool> residential (domain) := Impl/residential[domain/rdc_100m_rel], Descr = "Spatial development plans for new residential areas";
+		attribute<bool> industrial  (domain) := IsDefined(Impl/industrial)[domain/rdc_100m_rel], Descr = "Spatial development plans for new commercial areas (Nieuwe nieuwe kaart NL, RIGO, 2020 and IBIS, 2022)";
+		attribute<bool> recreation  (domain) := Impl/recreation[domain/rdc_500m_rel], Descr = "Spatial development plans for new recreational areas";
+
+	}
+	container NatureLandscape
+	{
+		container Impl: isHidden = "True"
+		{
+			attribute<bool> NatureNetworkNL (rdc_100m)
+			:	Descr       = "Nature Network Netherlands"
+			,	Source      = "Natuur Netwerk Nederland (NNN)"
+			,	URL         = "https://www.pdok.nl/downloads/-/article/natuurnetwerk-nederland-nnn-"
+			,	StorageName = "%LUSDemo2026_DataDir%/Current_situation/policy_maps/NatureLandscape/Natuur_Netwerk_Nederland_100m_20230818.tif";
+			
+			attribute<bool> Natura2000 (rdc_100m)
+			:	Descr       = "Natura 2000 areas"
+			,	Source      = "Natura 2000 areas"
+			,	StorageName = "%LUSDemo2026_DataDir%/Current_situation/policy_maps/NatureLandscape/Natura2000_2024_100m_20260119.tif";
+		}
+		
+		attribute<bool> IsNatureNetworkNL (domain) := Impl/NatureNetworkNL[domain/rdc_100m_rel], Descr = "";
+		attribute<bool> IsNatura2000      (domain) := Impl/Natura2000[domain/rdc_100m_rel], Descr = "";
+	}
+
+	container Water
+	{
+		container Impl: isHidden = "True"
+		{
+			attribute<bool>  groundwater_protection (rdc_25m)
+			:	Descr       = "Groundwater protection zones around wells."
+			,	Source      = "RIVM, 2025"
+			,	URL         = "https://www.atlasleefomgeving.nl/kaarten?config=3ef897de-127f-471a-959b-93b7597de188&gm-x=143840.99258028742&gm-y=490734.57135725924&gm-z=4&gm-b=1544180834512,true,1;1555317816612,true,0.8;&activateOnStart=info&deactivateOnStart=layercollection"
+			,	StorageName = "%LUSDemo2026_DataDir%/Current_situation/policy_maps/water/GroundWaterProtection_20260119.tif";
+
+			attribute<bool> groundwater_intrusion (rdc_25m)
+			:	Descr       = "Groundwater intrusion zones, legally protected areas"
+			,	URL         = "https://www.atlasleefomgeving.nl/kaarten?config=3ef897de-127f-471a-959b-93b7597de188&gm-x=143840.99258028742&gm-y=490734.57135725924&gm-z=4&gm-b=1544180834512,true,1;1555317816612,true,0.8;&activateOnStart=info&deactivateOnStart=layercollection"
+			,	Source      = "RIVM, 2025"
+			,	StorageName = "%LUSDemo2026_DataDir%/Current_situation/policy_maps/water/GroundWaterIntrusion_20260121.tif";
+			
+			attribute<bool> Reserved_for_rivers (rdc_25m)
+			:	Descr       = "Long-term reservation areas for Maas and Rijn rivers"
+			,	Source      = "AmvB 2025, BKL, Long-term reservation areas for Maas and Rijn branches"
+			,	StorageName = "%LUSDemo2026_DataDir%/Current_situation/policy_maps/water/IsReservedForRivers_20260119.tif";
+			
+			attribute<bool> Riverbed_major_rivers (rdc_25m)
+			:	Descr       = "Riverbed of major rivers"
+			,	Source      = "AmvB 2025, BKL, Riverbed of major rivers"
+			,	StorageName = "%LUSDemo2026_DataDir%/Current_situation/policy_maps/water/IsRiverbedMajorRivers_20260119.tif";
+		}
+		
+		attribute<bool>    IsGroundwater_protection (domain) := Impl/groundwater_protection[domain/rdc_25m_rel], Descr = "Groundwater protection zones around wells.";
+		attribute<bool>    IsGroundwater_intrusion  (domain) := Impl/groundwater_intrusion[domain/rdc_25m_rel], Descr = "Groundwater intrusion zones, legally protected areas";
+		attribute<bool>    IsReservedForRivers      (domain) := Impl/riverbed_major_rivers[domain/rdc_25m_rel] || Impl/reserved_for_rivers[domain/rdc_25m_rel], Descr = "Current riverbed of major rivers and long-term reservation areas for Maas and Rijn rivers ";
+	}
+
+	container Infrastructure
+	{
+		container Impl: isHidden = "True"
+		{
+			attribute<uint8> reserved_for_infrastructure (rdc_25m)
+			:	Descr       = "Reservation areas for widening main roads by 1, 2 or 3 lanes and for a new main railway; the environmental plan allows no building there"
+			,	Source      = "Omgevingsregeling, bijlage III: or_reserveringsgebieden_uitbreiding_hoofdwegen (2025-06-20) and or_reserveringsgebieden_nieuwe_hoofdspoorwegen (2020-10-01), Bkl art. 5.134; rasterised on cell centres (2026-10-22)"
+			,	StorageName = "%LUSDemo2026_DataDir%/Current_situation/policy_maps/infrastructure/IsReservedForInfrastructure_20261022.tif";
+		}
+
+		attribute<bool>    IsReservedForInfrastructure (domain) := (Impl/reserved_for_infrastructure == 1b)[domain/rdc_25m_rel], Descr = "Reservation areas for widening main roads and for a new main railway";
+	}
+}

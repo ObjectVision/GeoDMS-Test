@@ -1,0 +1,138 @@
+// ///////////////////////////////////////////////////////////////////////////////////////
+//                                                                                      //
+//                 Configuration Land Use Scanner - Student Edition                     //
+//                          using GeoDMS version 14.14 or newer                         //
+//                                                                                      //
+//                           Vrije Universiteit Amsterdam                               //
+//                               July 2004 - June 2024                                  //
+//                                                                                      //
+// ///////////////////////////////////////////////////////////////////////////////////////
+//                                                                                      //
+// This DMS-file is being referred to by Demo.dms                                       //
+//                                                                                      //
+// ///////////////////////////////////////////////////////////////////////////////////////
+//                                                                                      //
+// In this configurationfile geography (regio-partitions and distancesmatrices)         //
+// is defined                                                                           //
+//                                                                                      //
+// ///////////////////////////////////////////////////////////////////////////////////////
+
+container Geography: Using = "Units", isHidden = "True"
+{ 
+	unit<dpoint> rdc_meter_base : SpatialReference = "EPSG:28992", DialogData = "ngr_layer", Label = "rdc"; // wms achtergrondlaag voor kaarten met rd coordinaten
+	unit<dPoint> rdc_meter := range(rdc_meter_base, point_yx(300000d,0d), point_yx(625000d,280000d));
+
+	parameter<meter> x_min := 0[meter];
+	parameter<meter> x_max := 280000[meter];
+	parameter<meter> y_min := 300000[meter];
+	parameter<meter> y_max := 625000[meter];
+	
+	unit<spoint> rdc_10m   := perGridsize/size_10m/grid_domain;
+	unit<spoint> rdc_25m   := perGridsize/size_25m/grid_domain;
+	unit<spoint> rdc_100m  := perGridsize/size_100m/grid_domain;
+	unit<spoint> rdc_500m  := perGridsize/size_500m/grid_domain;
+	
+	unit<uint32> Gridsizes : nrofrows = 4
+	{
+		attribute<string>  size_str : ['10','25', '100', '500'];
+		attribute<Meter>   size     := size_str[Meter];
+		attribute<string>  name    := 'size_'+string(size)+'m';
+	}
+	
+	container perGridsize :=
+		for_each_ne(
+			Gridsizes/name
+			, 'Create_GridDomain_T('+string(Gridsizes/size)+'[Meter])'
+		);
+	
+	Template Create_GridDomain_T
+	{
+		parameter<Meter> gridsize;
+		parameter<int16> nr_cols := int16((x_max - x_min) / gridsize);
+		parameter<int16> nr_rows := int16((y_max - y_min) / gridsize);
+		
+		unit<spoint> grid_domain :=
+			range(
+				 gridset(
+					 rdc_meter
+					,point_xy(float64(gridsize), -float64(gridsize), rdc_meter)
+					,point_xy(float64(x_min), float64(y_max), rdc_meter)
+					,spoint
+				)
+				,point_xy(0s, 0s)
+				,point_xy(nr_cols, nr_rows)
+			),	DialogData = "rdc_meter"
+		{
+			parameter<Meter>                gridsize        := ../gridsize;
+			parameter<int16>                nr_cols         := ../nr_cols;
+			attribute<rdc_25m>              rdc_25m_rel     := mapping(., rdc_25m);
+			attribute<rdc_100m>             rdc_100m_rel    := mapping(., rdc_100m);
+			attribute<rdc_500m>             rdc_500m_rel    := mapping(., rdc_500m);
+			attribute<domain>               domain_rel      := mapping(., domain);
+			parameter<ha>                   NrHaPerCell     := convert(gridsize * gridsize, ha);
+		}
+	}
+	
+	#include <ngr_layer.dms>
+	
+	unit<uint8> Matrix : nrofrows = 10
+	{
+		attribute<meter> Size : [ 100, 200, 300, 500, 1000, 2500, 5000, 10000, 25000, 50000 ];
+		attribute<string> name := 'pot'+string(size)+'m';
+	}
+	
+	container Distmatrices_100m  := for_each_nex(Matrix/name, 'Distmatrices/Impl_100m/'+Matrix/name+'/PotRange', spoint);
+	container Distmatrices_500m  := for_each_nex(Matrix/name, 'Distmatrices/Impl_500m/'+Matrix/name+'/PotRange', spoint);
+	
+	#include<Distmatrices.dms>
+	
+	container RegionalUnits
+	{
+		unit<UInt32> RandstadIntermediatePeripheral := cat_range(0, 3)
+		{
+			attribute<rdc_meter>      geometry                                 (poly) := geos_union_polygon(Provincie/geometry, Provincie/Landsdelen_rel);
+			attribute<String>         label                                           : ['Randstad', 'Intermediate', 'Peripheral'];
+			attribute<UInt32>         RstIntPer                                       : [1, 2, 3], Descr = "Code of the landsdeel in column RstIntPer of the claims file, in which 0 is the exterior.";
+			attribute<.>              per_domain                             (domain) := Provincie/Landsdelen_rel[Provincie/per_domain];
+			container V := for_each_nedv(label, string(id(.))+'[..]', void, .);
+		}
+
+		unit<UInt32> Provincie : nrofrows = 12, Descr = "The twelve provinces with the landsdeel each belongs to; the boundaries come from Province."
+		{
+			attribute<UInt32>                         prvnr                    : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+			attribute<String>                         label                    : ['Groningen', 'Friesland', 'Drenthe', 'Overijssel', 'Gelderland', 'Utrecht', 'Noord-Holland', 'Zuid-Holland', 'Zeeland', 'Noord-Brabant', 'Limburg', 'Flevoland'];
+			attribute<String>                         name                     := AsItemName(label);
+			attribute<RandstadIntermediatePeripheral> Landsdelen_rel           : [2, 2, 2, 2, 1, 0, 0, 0, 2, 1, 2, 1];
+			attribute<rdc_meter>                      geometry          (poly) := geos_union_polygon(Province/geometry, Province/Provincie_rel);
+			attribute<rdc_meter>                      geometry_edge     (poly) := geos_buffer_multi_polygon(geometry, float64(/ModelParameters/Advanced/ProvinceEdge), 8b);
+			attribute<.>                              per_domain      (domain) := MakeDefined(poly2grid(geometry, domain), poly2grid(geometry_edge, domain)), Descr = "The province of each cell, by the midpoint of the cell. A cell with its midpoint just outside all provinces, such as a cell on the national border that is partly Dutch land, gets the province within ProvinceEdge.";
+			container V := for_each_nedv(name, string(id(.))+'[..]', void, .);
+		}
+
+		unit<UInt32> Province
+		:	StorageName     = "%LUSDemo2026_DataDir%/geography/provinces_2025.shp"
+		, 	StorageType     = "gdal.vect"
+		,	StorageReadOnly = "True"
+		,	Source          = "CBS and Kadaster, Wijk- en buurtkaart 2025 version 1; the province of each municipality from the CBS Gebiedsindelingen 2025"
+		,	URL             = "https://www.cbs.nl/nl-nl/dossier/nederland-regionaal/geografische-data/wijk-en-buurtkaart-2025"
+		,	Descr           = "The twelve provinces in 2025 with their share of the inland and coastal waters: the municipalities of the Wijk- en buurtkaart including their water areas (water = JA), dissolved per province. With the water areas, land on shores, salt marshes and flats also falls within a province."
+		{
+			attribute<rdc_meter>    geometry (poly);
+			attribute<.>            prvnr           : Descr = "This is the entity of the 12 provinces in the Nederlands";
+			attribute<string>       prvnm;
+			attribute<Provincie>    Provincie_rel := rlookup(uint32(prvnr), Provincie/prvnr);
+		}
+		
+		unit<uint32> DijkRing
+		: StorageName = "%LUSDemo2026_DataDir%/geography/DijkRingen_2009.shp"
+		, StorageType = "gdal.vect"
+		, DialogData  = "rdc_meter"
+		, Descr      = "This is the entity of the 57 most important flood risk management zones (dike rings) in the Nederlands"
+		{
+			attribute<mEur_Yr>      AnnualRisk_Damage    := ExpDamage[mEur] / NormPeriod[Year];
+			attribute<.>            per_domain  (domain) := poly2grid(geometry, domain);
+			attribute<mEur>         ExpDamage;
+			attribute<Year>         NormPeriod;
+		}
+	}
+}

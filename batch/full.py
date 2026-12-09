@@ -208,6 +208,7 @@ def get_regression_test_paths(local_machine_parameters:dict) -> dict:
     regression_test_paths["BLRDConversiePath"] = f"{regression_test_paths["projectsDir"]}/bl_rd_conversie/cfg/root.dms"
 
     regression_test_paths["LusDemoRunPath2023"] = f"{regression_test_paths["projectsDir"]}/lus_demo_2023/cfg/demo.dms"
+    regression_test_paths["LandUseModellingPath"] = f"{regression_test_paths["projectsDir"]}/LandUseModelling_v2026.12/cfg/demo.dms"
     regression_test_paths["RSLight_2020Path"] = f"{regression_test_paths["projectsDir"]}/RSLight_2020/cfg/Regression_test.dms"
     regression_test_paths["HestiaDevelopment"] = f"{regression_test_paths["projectsDir"]}/model-hestia-development.main_18_0_4/Runs/HestiaRun.dms"
 
@@ -242,6 +243,7 @@ def get_regression_test_paths(local_machine_parameters:dict) -> dict:
     regression_test_paths["GEODMS_Overridable_MondiaalDataDir"] = f"{local_machine_parameters["GEODMS_OVERRIDABLE_RegressionTestsSourceDataDir"]}/2UP"
     regression_test_paths["GEODMS_Overridable_CUSA2_DataDir"] = f"{local_machine_parameters["GEODMS_OVERRIDABLE_RegressionTestsSourceDataDir"]}/CUSA2"
     regression_test_paths["GEODMS_Overridable_LUSDemo_DataDir"] = f"{local_machine_parameters["GEODMS_OVERRIDABLE_RegressionTestsSourceDataDir"]}/LUS_Demo"
+    regression_test_paths["GEODMS_Overridable_LUSDemo2026_DataDir"] = f"{local_machine_parameters["GEODMS_OVERRIDABLE_RegressionTestsSourceDataDir"]}/LUS_Demo_v2026.12"
     regression_test_paths["GEODMS_Overridable_NetworkModel_Dir"]      = f"{local_machine_parameters["GEODMS_OVERRIDABLE_RegressionTestsSourceDataDir"]}/NetworkModel_PBL"
     regression_test_paths["GEODMS_Overridable_NetworkModelDataDir"]   = f"{local_machine_parameters["GEODMS_OVERRIDABLE_RegressionTestsSourceDataDir"]}/NetworkModel_EU"
     # Centrale map met referentie-/benchmark-bestanden, per test in een submap.
@@ -416,6 +418,17 @@ def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression
     env_vars = regression.get_full_regression_test_environment_string(local_machine_parameters, geodms_paths, regression_test_paths, result_paths)
     # t611 — LUS Demo 2023 (Land Use Scanner): allocatie-resultaten vergelijken.
     regression.add_exp(exps, name=f"{result_folder_name}__t611_Lus_demo_2023", cmd=f"{geodms_paths["GeoDmsRunPath"]} /L{result_paths["results_log_folder"]}/t611_Lus_demo_2023.txt /{MT1} /{MT2} /{MT3} {SP}{regression_test_paths["LusDemoRunPath2023"]} t611_lus_demo_2023_results_test/result_json", exp_fldr=f"{result_paths["results_folder"]}", env=env_vars, log_fn=f"{result_paths["results_log_folder"]}/t611_Lus_demo_2023.txt")
+
+    # t612 — LandUseModelling v2026.12 (ObjectVision/LandUseModelling, the Land Use Scanner student
+    # edition): A1_GE with weights on the thematic maps and B2_RC with weights on the policy maps, each
+    # allocated discretely and continuously (logit with IPF balancing), cell by cell against
+    # TestReferenceFiles/t612. Runs next to t611 (the demo of January 2023) until that one is retired.
+    # The config demands GeoDMS 17 (16.0.5 cannot read two of its tifs). See
+    # Projects/LandUseModelling_v2026.12/README.md.
+    if not _vm or tuple(int(g) for g in _vm.groups()) >= (17, 0, 0):
+        regression_test_paths["GEODMS_DIRECTORIES_LOCALDATAPROJDIR"] = f"{local_machine_parameters["LocalDataDirRegression"]}/LandUseModelling2026"
+        env_vars = regression.get_full_regression_test_environment_string(local_machine_parameters, geodms_paths, regression_test_paths, result_paths)
+        regression.add_exp(exps, name=f"{result_folder_name}__t612_LandUseModelling", cmd=f"{geodms_paths["GeoDmsRunPath"]} /L{result_paths["results_log_folder"]}/t612_LandUseModelling.txt /{MT1} /{MT2} /{MT3} {SP}{regression_test_paths["LandUseModellingPath"]} t612_LandUseModelling_results_test/result_json", exp_fldr=f"{result_paths["results_folder"]}", env=env_vars, log_fn=f"{result_paths["results_log_folder"]}/t612_LandUseModelling.txt")
     
     regression_test_paths["GEODMS_DIRECTORIES_LOCALDATAPROJDIR"] = f"{local_machine_parameters["LocalDataDirRegression"]}/RSopen_RegressieTest_v2025"
     regression_test_paths["AlleenEindjaar"] = "FALSE"

@@ -49,6 +49,7 @@ _MIN_VERSION_NOTE = {
     "t407": ((20, 28, 0), "not run on this build: the network model config demands GeoDMS 20.28 or newer (pareto_optimal_eps)"),
     "t642": ((20, 24, 0), "not run on this build: the RSopen v2026.12 config demands GeoDMS 20.24 or newer"),
     "t643": ((20, 24, 0), "not run on this build: the RSopen v2026.12 config demands GeoDMS 20.24 or newer"),
+    "t612": ((17, 0, 0), "not run on this build: the LandUseModelling v2026.12 config demands GeoDMS 17 or newer (16.0.5 cannot read two of its tifs)"),
 }
 
 # The heavy tier (keep in sync with _HEAVY_TESTS in full.py): a round leaves these out unless it
@@ -398,7 +399,7 @@ _TEST_TITLES = {
     "t010": "Operators", "t020": "Polygons", "t050": "Shapefile", "t060": "BAG gpkg",
     "t100": "Connect", "t101": "OD pc4", "t102": "OD pc6", "t151": "BL-RD",
     "t200": "Poly2Grid", "t300": "XML", "t301": "BAG type",
-    "t410": "NetworkModel EU", "t611": "RS-1", "t710": "2UP", "t720": "2BURP", "t810": "LUISA",
+    "t410": "NetworkModel EU", "t611": "RS-1", "t612": "LandUseModelling", "t710": "2UP", "t720": "2BURP", "t810": "LUISA",
     "t910": "CUSA2", "t1630": "GUI expand", "t1640": "GUI info", "t1642": "GUI group_by",
     "t1742": "Statistics", "t2000": "Hestia",
 }
@@ -567,6 +568,7 @@ TEST_DESCRIPTIONS = {
     "t406_8": "Network model: the measurement of the rows, unique OD pairs, travel times and prices of every output, and of the size of the run.",
     "t410": "NetworkModel EU: indicator results. Version without a recorded revision, infrastructure of 4 October 2021; in the suite since November 2023.",
     "t611": "RS-1, the Land Use Scanner demo 2023 (lus_demo_2023): compare allocation results. In the suite since January 2024.",
+    "t612": "LandUseModelling v2026.12 (ObjectVision/LandUseModelling, tag of 9 December 2026), the Land Use Scanner student edition: A1_GE with weights on the thematic maps and B2_RC with weights on the policy maps, each allocated discretely and continuously (logit with IPF balancing), compared cell by cell. Runs next to t611 until that one is retired.",
     "t641": "RSopen 2025 H2: generate the base data, then the land-use allocation for target year 2050 with its indicators.",
     "t641_1": "RSOpen: generate base data.",
     "t641_2": "RSOpen: land-use allocation for target year 2050.",

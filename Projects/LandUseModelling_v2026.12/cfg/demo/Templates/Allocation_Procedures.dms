@@ -1,0 +1,249 @@
+// ///////////////////////////////////////////////////////////////////////////////////////
+//                                                                                      //
+//                 Configuration Land Use Scanner - Student Edition                     //
+//                          using GeoDMS version 14.14 or newer                         //
+//                                                                                      //
+//                           Vrije Universiteit Amsterdam                               //
+//                               July 2004 - June 2024                                  //
+//                                                                                      //
+// ///////////////////////////////////////////////////////////////////////////////////////
+//                                                                                      //
+// This configuration file contains the algorithm                                       //
+//                                                                                      //
+// ///////////////////////////////////////////////////////////////////////////////////////
+ 
+Template Allocation_procedures_T 
+: Using = "Units;geography;Classifications;Templates"
+, Descr = "This CalculationSchema allocates according to the description in the article:
+Hilferink, M.Th.A. & P. Rietveld, The Land Use Scanner; An integrated model for long term projections of land use in urban and rural areas,
+Journal of Geographic Systems, p. 155-177, 1999. The symbols used in the description 
+are explained in this article and the description of the calculation rules refers to the formula numbers there."
+{
+	// Begin CaseParameters
+	container                orgLanduse        : Descr = "For the calculation of the TotalClaims (Dj) we need this original landuse of the endogenous types and the additional Claims";
+	container                ExogenousLand     : Descr = "exogenous landuse types";
+	container                Suitabilities     : Descr = "Scj:Suitability maps per cell per endogenous lu-type";
+	container                Additional_Claims : Descr = "Crj: Additional Claims per region per lu-type";
+	parameter<IterRange>     nrIter            : Descr = "Aantal iteraties voor het fitten van de claims met de beschikbare grond; de loop draait ze altijd allemaal, het stopcriterium in _IterTemplate gebruikt GeoDMS niet.";
+	parameter<m2_Eur>        betaFactor        : Descr = "Weight of the suitability Scj in Mcj = Bc * Aj * exp(betaFactor * Scj). A high value makes the cells follow the suitability maps closely and tend to a single land-use type; a low value gives the cells more similar mixes of land use, a more homogeneous pattern.";
+	// End CaseParameters
+	
+	unit<UInt32>             RegioUnit         := /ModelParameters/RegioUnit, IsHidden = "true";
+
+	container CaseData:  IsHidden = "true"
+	{ 
+		container Land: Descr = "These attributes are used to describe the freeLand for allocation"
+		{
+			attribute<Ha> TotalLand          (domain) := const(domain/NrHaPerCell, domain);
+			attribute<Ha> TotalExogenousLand (domain) := ='add('+asItemList('ExogenousLand/' + ggExogenous/Name)+')';
+			attribute<Ha> UsedLand           (domain) := min_elem(TotalLand, TotalExogenousLand);
+			attribute<Ha> ExogenousOverflow  (domain) := TotalExogenousLand - UsedLand;
+			attribute<Ha> FreeLand           (domain) := TotalLand - UsedLand, Descr    = "Lc = TotalLand - exogenousLand: free allocatable land";
+		}
+
+		container TotalPeriodClaims :=
+				for_each_nedv(
+					ggEndogenous/Name
+					,'max_elem(Additional_Claims/'+ggEndogenous/Name+'/claim + sum(orgLandUse/'+ggEndogenous/Name+', RegioUnit/per_domain), 0[claimHa])'
+					, RegioUnit
+					, claimHa
+				), Descr    = "Dj: Total Claims";
+
+		container Compacted
+		{ 
+			attribute<bool> HasFreeLand (domain):= (Land/TotalExogenousLand < domain/NrHaPerCell) && IsDefined(RegioUnit/per_domain);
+
+			unit <uint32> ADomain := select_with_org_rel(HasFreeLand)
+			,	label      = "allocation domain"
+			,	DialogType = "Map"
+			,	DialogData = "BaseGrid";
+
+			container SuitabilityMaps :=
+				for_each_nedv(
+					  ggEndogenous/name
+					, 'Suitabilities/'+ggEndogenous/name+'[ADomain/org_rel]'
+					, ADomain
+					, EUR_M2
+				);
+				
+			attribute<ADomain> BaseGrid (domain):= invert(ADomain/org_rel);
+
+			container Demands :=
+				for_each_nedv(
+					   ggEndogenous/Name
+					, 'exp(betaFactor * SuitabilityMaps/'+ggEndogenous/Name+')[Units/DemandUnit]'
+					, ADomain
+					, Units/DemandUnit
+				), Descr = "exp(betaFactor * Scj): beta rescaled exponent of suitability maps";
+
+			container RegioGrids :=
+				for_each_nedv(
+					  Classifications/ggEndogenous/Name
+					, 'RegioUnit/per_domain[ADomain/org_rel]'
+					, ADomain
+					, RegioUnit
+				);
+		}
+
+		// create iterator
+		container iterator := loop(_IterTemplate, nrIter);
+
+		container allocate_discrete
+		{ 
+			attribute<bool> IsDiscreteLand (domain) := CaseData/Land/FreeLand >= /ModelParameters/Advanced/MinFreeShareDiscrete * domain/NrHaPerCell && IsDefined(RegioUnit/per_domain), Descr = "Cells that get an endogenous land-use type in the discrete allocation; the other cells get their largest exogenous use.";
+
+			unit<uint32> ADomain := select_with_org_rel(IsDiscreteLand);
+
+			container SuitabilityMaps := 
+				for_each_nedv(
+					  ggEndogenous/name
+					, 'MakeDefined(Suitabilities/'+ggEndogenous/name+'[ADomain/org_rel] * 100f, 0f)[int32]'
+					, ADomain
+					, Int32
+				);
+			
+			unit<uint32> AtomicRegions := RegioUnit
+			{
+				attribute<.> per_domain             (domain) := value(RegioUnit/per_domain, .);
+				attribute<.> per_Adomain           (ADomain) := per_domain[ADomain/org_rel];
+			}
+			
+			attribute<AtomicRegions> AtomicRegionMap (ADomain) := AtomicRegions/per_ADomain;
+			
+			container minclaims_ha := //in aantal cellen
+				for_each_nedv(
+					  ggEndogenous/name
+					, 'uint32(0.9f * CaseData/TotalPeriodClaims/'+ggEndogenous/name+' / domain/NrHaPerCell)'
+					, RegioUnit
+					, uint32
+				);
+
+			container maxclaims_ha := //in aantal cellen
+				for_each_nedv(
+					  ggEndogenous/name
+					, 'uint32(1.1f * CaseData/TotalPeriodClaims/'+ggEndogenous/name+' / domain/NrHaPerCell)'
+					, RegioUnit
+					, uint32
+				);
+
+			attribute<uint32>  FreeCells (RegioUnit) := sum(uint32(IsDiscreteLand), RegioUnit/per_domain), Descr = "Number of cells per region that take part in the discrete allocation; each of them gets one land-use type.";
+			attribute<float32> MinFactor (RegioUnit) := ='min_elem(1f, float32(FreeCells) / float32(add('+AsItemList('minclaims_ha/'+ggEndogenous/name)+')))', Descr = "Lowers the minimum claims of a region only if they add up to more cells than it has free.";
+			attribute<float32> MaxFactor (RegioUnit) := ='max_elem(1f, float32(FreeCells) / float32(add('+AsItemList('maxclaims_ha/'+ggEndogenous/name)+')))', Descr = "Raises the maximum claims of a region only if they add up to fewer cells than it has free. The claims are in hectares, while a cell with some water or infrastructure still gets a whole land-use type.";
+
+			container minclaims :=
+				for_each_nedv(
+					  ggEndogenous/name
+					, 'uint32(float32(minclaims_ha/'+ggEndogenous/name+') * MinFactor)'
+					, RegioUnit
+					, uint32
+				);
+
+			container maxclaims :=
+				for_each_nedv(
+					  ggEndogenous/name
+					, 'uint32(roundup(float32(maxclaims_ha/'+ggEndogenous/name+') * MaxFactor))'
+					, RegioUnit
+					, uint32
+				);
+	
+			parameter<int32> treshold := -1000000i; // GeoDMS-Test: 0i in v2026.12, which drops every cell whose suitabilities are all below 0 (penalties of the policy maps in B2_RC), so the claims cannot be met; see the README
+	
+			container result :=
+				discrete_alloc_sp(
+					  ggEndogenous/name                  //attr string
+					, ADomain                             //unit uint32
+					, SuitabilityMaps                     //cont int32
+					, AtomicRegions                       //unit uint16
+					, AtomicRegionMap                     //attr uint16
+					, minclaims                           //cont uint32
+					, maxclaims                           //cont uint32
+					, treshold                            //para int32
+				)
+			{
+				attribute<ggEndogenous> landuse_grid (domain):= landuse[invert(ADomain/org_rel)];
+			}
+		}
+	}
+
+	container Results
+	{ 
+		container Continuous: Descr = "Allocated landuse resulting from the balancing iteration + ground-price indication"
+		{
+			container ClaimSummary
+			:	IsHidden = "True"
+			,	Using    = "Geography/RegionalUnits"
+			,	Descr    = "These parameters indicate of the sum of claims fits the sum of availaible freeLand; which is a neccesary (but not sufficient) condition"
+			{
+				parameter<claimHa> sumClaims     := ='add('+asItemList('sum(CaseData/TotalPeriodClaims/'+ggEndogenous/Name+')')+')';
+				parameter<claimHa> totalLand     := sum(CaseData/Land/TotalLand);
+				parameter<claimHa> usedLand      := sum(CaseData/Land/UsedLand );
+				parameter<claimHa> freeLand      := sum(CaseData/Land/FreeLand);
+				parameter<Bool>    totalClaimsFit:= freeLand >= sumClaims;
+				parameter<claimHa> claimSlack    := max_elem(freeLand - sumClaims, 0[claimHa]);
+				parameter<claimHa> claimExcess   := max_elem(sumClaims- freeLand,  0[claimHa]);
+			}
+			container LandUse: Descr = "The resulting landuse is the combination of (casedata/iterator/allocated_landuse) and (exogenousLanduse)"
+			{
+				container Endogenous :=
+					for_each_nedv(
+						  ggEndogenous/Name
+						, 'casedata/iterator/lastIter/allocated_land/'+ggEndogenous/Name+'/NrHaPerCell[CaseData/Compacted/BaseGrid]'
+						, domain
+						, Ha)
+				{
+					attribute<Ha> Total(domain):= ='add('+asItemList(ggEndogenous/Name)+')', isHidden = "True";
+				}
+
+				container Exogenous :=
+					for_each_nedv(
+							  ggExogenous/Name
+							, 'exogenousLand/'+ggExogenous/Name
+							, domain
+							, Ha)
+				{
+					attribute<Ha> Total(domain):= ='add('+asItemList(ggExogenous/Name)+')', isHidden = "True";
+				}
+				attribute <LUclasses> Predominant (domain) := ='argmax('+asItemList('MakeDefined('+(ggModel/IsExogenous ? 'Exogenous/' : 'Endogenous/') +ggModel/Name+',0[Ha])')+')[LUclasses]';
+				attribute <Ha>        Total       (domain) := Endogenous/Total + Exogenous/Total,  isHidden = "True";
+			}
+
+			container GOF: IsHidden = "True"
+			{
+				unit<uint16>          ThisIterRange                      := Range(IterRange, UInt16(0) , UInt16(nrIter));
+				attribute<String>     IterNames          (ThisIterRange) := 'iter'+String(ID(ThisIterRange));
+				attribute<claimHa>    TotalDeviations    (ThisIterRange) := ='add('+asItemList('Float32(ID(ThisIterRange)==value('+String(ID(ThisIterRange))+',ThisIterRange))*casedata/iterator/'+IterNames+'/TotalDeviation')+')';
+				attribute<Potentiaal> LogTotalDeviations (ThisIterRange) := log(TotalDeviations / 1[claimHa]);
+				parameter<Bool>       IsConverged                        := casedata/iterator/lastIter/IsConverged, Descr = "True if the last iteration meets the convergence criterion of the iteration template; if not, raise NrOfIterations.";
+			}
+
+			#include <evaluation.dms>
+
+			container adjustedDemands :=
+					for_each_nedv(
+						  ggEndogenous/Name
+						, 'casedata/iterator/lastIter/adjusted_demands/'+ggEndogenous/Name+'[CaseData/Compacted/BaseGrid]'
+						, domain
+						, DemandUnit
+					), isHidden = "True", Descr = "The resulting adjustedDemands comes from the last iteration; it also contains the total demands"
+			{
+				attribute<DemandUnit> total_demand (domain):= casedata/iterator/lastIter/total_demand[CaseData/Compacted/BaseGrid];
+				attribute<EUR_M2>     land_price   (domain):= log(total_demand / value(1.0, DemandUnit)) / betaFactor;
+	
+				attribute <ggEndogenous> Dominant_ggEndogenous (domain):= ='CaseData/Land/FreeLand > domain/NrHaPerCell / 10f
+																				? argmax('+asItemList(ggEndogenous/Name)+')[ggEndogenous]
+																				: (0/0)[ggEndogenous]';
+			}
+		}
+		container Discrete : IsHidden = "True" 
+		{
+			container LandUse
+			{
+				attribute<ggEndogenous>  Endogenous (domain) := casedata/allocate_discrete/result/landuse_grid, IntegrityCheck = "casedata/allocate_discrete/result/statusFlag", Descr = "Fails if the discrete allocation found no feasible solution; casedata/allocate_discrete/result/status says which claim could not be met.";
+				attribute<ggExogenous>   Exogenous  (domain) := ='casedata/allocate_discrete/IsDiscreteLand ? value(0 / 0,ggExogenous) : value(argmax('+asItemList(+'ExogenousLand/'+classifications/ggExogenous/name)+'), ggExogenous)';
+				attribute<LUclasses>     Model      (domain) := MakeDefined(classifications/ggEndogenous/org_rel[Endogenous], classifications/ggExogenous/org_rel[Exogenous])[LUclasses];
+			}
+		}
+	}
+}
+
+

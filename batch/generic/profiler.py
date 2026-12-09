@@ -367,6 +367,7 @@ TEST_TIMEOUTS = {
     "t406_7_7_NetworkModel_MergeCounts_WW__CC__W_PT_W__Crm_PT_ovfC__Car": 120,
     "t406_8_NetworkModel_Results":                         120,
     "t611_Lus_demo_2023":                                  180,
+    "t612_LandUseModelling":                               900,
     "t641_1_RSopen_MakeBaseData":                          5400,   # 90m cap (bench ~34m warm; ~57m from-scratch BaseData regen on .m)
     "t641_2_RSopen_Allocatie":                             10800,  # 3h cap (benchmark ~20m on .m; cap is a hang-guard. With the x2 linux factor -> 6h: a swap-bound .l run on a 128 GB host (~155 GB working set, RunAllLinuxTests) writes correct output but needs >2h -- it was tree-killed mid Y2040 with zero errors at the old cap)
     # t407 (network model, one departure moment): five times the duration measured on 20.31.0.m (OVSRV05, 2026-12-08), rounded up to whole minutes, at least 2 minutes
