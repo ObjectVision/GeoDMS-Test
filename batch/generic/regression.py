@@ -396,7 +396,7 @@ def _empty_cell_note(testname:str, header_row:list, col:int):
 
 # The short title of a test with a row of its own, next to its code (a model row has _GROUP_TITLES).
 _TEST_TITLES = {
-    "t010": "Operators", "t020": "Polygons", "t050": "Shapefile", "t060": "BAG gpkg",
+    "t010": "Operators", "t020": "Polygons", "t050": "Shapefile", "t051": "Csv memory", "t060": "BAG gpkg",
     "t100": "Connect", "t101": "OD pc4", "t102": "OD pc6", "t151": "BL-RD",
     "t200": "Poly2Grid", "t300": "XML", "t301": "BAG type",
     "t410": "NetworkModel EU", "t611": "RS-1", "t612": "RS-1 2026", "t710": "2UP", "t720": "2BURP", "t810": "LUISA",
@@ -524,6 +524,7 @@ TEST_DESCRIPTIONS = {
     "t010": "Operator/function test: exercises many DMS operators on the Operator config.",
     "t020_polygons": "Polygon family compare (geos/bg/bp/cgal): union invariants on synthetic scenarios and on CBS/BAG data, all vs the geos reference. One verdict line per family; a FAILS names the scenario and failing invariant. Known engine issues are skipped explicitly with a link.",
     "t050": "Storage: write an ESRI shapefile (polygon) via the storage manager; round-trip.",
+    "t051": "Storage: write a 10-row csv with gdalwrite.vect whose columns sum 30M-row attributes; watch the mem badge (GeoDMS #1427); csv compared to reference.",
     "t060": "Storage: build a BAG snapshot (Utrecht, 1 July 2021) as GeoPackage; compare to reference. Config Projects/BAG20, in the suite since 2022.",
     "t100": "Network: connect PC6 points to the road network (NL/BE/DE); compare to reference.",
     "t101": "Network: OD PC4 dense impedance matrix over the road network (NL/BE/DE).",

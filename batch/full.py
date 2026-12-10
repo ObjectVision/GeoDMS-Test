@@ -204,6 +204,7 @@ def get_regression_test_paths(local_machine_parameters:dict) -> dict:
     regression_test_paths["OperatorPath"] = f"{regression_test_paths["TstDir"]}/Operator/cfg/Operator.dms"
     regression_test_paths["StoragePath"] = f"{regression_test_paths["TstDir"]}/Storage/cfg/Regression.dms"
     regression_test_paths["StorageGDALPath"] = f"{regression_test_paths["TstDir"]}/Storage_gdal/cfg/Regression.dms"
+    regression_test_paths["StorageWriteMemoryPath"] = f"{regression_test_paths["TstDir"]}/Storage/cfg/gdalwrite_vect_memory.dms"
     regression_test_paths["RegressionPath"] = f"{regression_test_paths["TstDir"]}/Regression/cfg/stam.dms"
     regression_test_paths["BLRDConversiePath"] = f"{regression_test_paths["projectsDir"]}/bl_rd_conversie/cfg/root.dms"
 
@@ -353,6 +354,17 @@ def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression
     #        matchte niets, en compare_files geeft op een lege lijst True terug — de vergelijking
     #        was dus stil inactief (GeoDMS-Test #37).
     regression.add_exp(exps, name=f"{result_folder_name}__t050_Storage_Write_Shape_Polygon_Folder_Compare", cmd=f"{geodms_paths["GeoDmsRunPath"]} /L{result_paths["results_log_folder"]}/t050_Storage_Write_Shape_Polygon_Folder_Compare.txt /{MT1} /{MT2} /{MT3} {SP}{regression_test_paths["StoragePath"]} EsriShape/polygon/Write", exp_fldr=f"{result_paths["results_folder"]}", env=env_vars, log_fn=f"{result_paths["results_log_folder"]}/t050_Storage_Write_Shape_Polygon_Folder_Compare.txt", file_comparison=(f"{regression_test_paths["TstDir"]}/Storage/data/polygon/area.*", f"{local_machine_parameters["LocalDataDirRegression"]}/Storage/polygon/area.*"))
+    # t051 — Storage: write a csv of ten rows with gdalwrite.vect whose eight columns each sum
+    #        ten attributes of 30 million rows (Storage/cfg/gdalwrite_vect_memory.dms; synthetic,
+    #        no SourceData). The test is for its peak committed memory, which the report compares
+    #        with the perf baseline in the mem badge: from 20.19.1 to 20.31.0, writing the first
+    #        column of a layer calculated its other columns with an update that cannot suspend,
+    #        which raised it (ObjectVision/GeoDMS#1427). t2000 does not see that, as it writes none of Hestia's csv
+    #        exports. The written csv is compared with Storage/data/t051/repro_kpis.csv (1.4 kB, so
+    #        versioned next to its config); pre_clean removes the csv of an earlier run, so a run
+    #        that does not write it cannot pass on an old copy.
+    _t051_csv = f"{local_machine_parameters["LocalDataDirRegression"]}/Storage/t051_Storage_Write_Csv_Memory/repro_kpis.csv"
+    regression.add_exp(exps, name=f"{result_folder_name}__t051_Storage_Write_Csv_Memory", cmd=f"{geodms_paths["GeoDmsRunPath"]} /L{result_paths["results_log_folder"]}/t051_Storage_Write_Csv_Memory.txt /{MT1} /{MT2} /{MT3} {SP}{regression_test_paths["StorageWriteMemoryPath"]} /Export/KPIs", exp_fldr=f"{result_paths["results_folder"]}", env=env_vars, log_fn=f"{result_paths["results_log_folder"]}/t051_Storage_Write_Csv_Memory.txt", file_comparison=(f"{regression_test_paths["TstDir"]}/Storage/data/t051/repro_kpis.csv", _t051_csv), pre_clean=[_t051_csv])
 
     regression_test_paths["GEODMS_DIRECTORIES_LOCALDATAPROJDIR"] = f"{local_machine_parameters["LocalDataDirRegression"]}/BAG20"
     env_vars = regression.get_full_regression_test_environment_string(local_machine_parameters, geodms_paths, regression_test_paths, result_paths)

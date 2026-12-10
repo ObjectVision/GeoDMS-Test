@@ -1,0 +1,187 @@
+// Memory regression test for ObjectVision/GeoDMS#1427, run by batch/full.py as t051.
+// Export/KPIs is a csv of ten rows written with gdalwrite.vect. Each of its eight columns
+// sums one attribute of 30 million rows from each of the ten chained containers Y0..Y9.
+// From GeoDMS 20.19.1 to 20.31.0 the write of the first column calculated the other
+// columns of the layer with an update that cannot suspend, and the peak committed memory
+// of this run went up; the report shows that in the mem badge of t051.
+// full.py compares the written csv with Storage/data/t051/repro_kpis.csv.
+// ZonderOpslag is the same table without storage; full.py does not request it.
+
+container Repro
+{
+	unit<uint32> Rows := range(uint32, 0, 30000000);
+	unit<uint8> Years := range(uint8, 0b, 10b)
+	{
+		attribute<string> name := 'Y' + string(id(.));
+	}
+	container Y0
+	{
+		attribute<float64> A (Rows) := float64(id(Rows)) + 1.0;
+		attribute<float64> B (Rows) := A * 1.5;
+		attribute<float64> C (Rows) := B - A * 0.5;
+		attribute<float64> R1 (Rows) := C * 1.0 + B;
+		attribute<float64> R2 (Rows) := C * 2.0 + B;
+		attribute<float64> R3 (Rows) := C * 3.0 + B;
+		attribute<float64> R4 (Rows) := C * 4.0 + B;
+		attribute<float64> R5 (Rows) := C * 5.0 + B;
+		attribute<float64> R6 (Rows) := C * 6.0 + B;
+		attribute<float64> R7 (Rows) := C * 7.0 + B;
+		attribute<float64> R8 (Rows) := C * 8.0 + B;
+	}
+	container Y1
+	{
+		attribute<float64> A (Rows) := Y0/C + 2.0;
+		attribute<float64> B (Rows) := A * 1.5;
+		attribute<float64> C (Rows) := B - A * 0.5;
+		attribute<float64> R1 (Rows) := C * 1.0 + B;
+		attribute<float64> R2 (Rows) := C * 2.0 + B;
+		attribute<float64> R3 (Rows) := C * 3.0 + B;
+		attribute<float64> R4 (Rows) := C * 4.0 + B;
+		attribute<float64> R5 (Rows) := C * 5.0 + B;
+		attribute<float64> R6 (Rows) := C * 6.0 + B;
+		attribute<float64> R7 (Rows) := C * 7.0 + B;
+		attribute<float64> R8 (Rows) := C * 8.0 + B;
+	}
+	container Y2
+	{
+		attribute<float64> A (Rows) := Y1/C + 3.0;
+		attribute<float64> B (Rows) := A * 1.5;
+		attribute<float64> C (Rows) := B - A * 0.5;
+		attribute<float64> R1 (Rows) := C * 1.0 + B;
+		attribute<float64> R2 (Rows) := C * 2.0 + B;
+		attribute<float64> R3 (Rows) := C * 3.0 + B;
+		attribute<float64> R4 (Rows) := C * 4.0 + B;
+		attribute<float64> R5 (Rows) := C * 5.0 + B;
+		attribute<float64> R6 (Rows) := C * 6.0 + B;
+		attribute<float64> R7 (Rows) := C * 7.0 + B;
+		attribute<float64> R8 (Rows) := C * 8.0 + B;
+	}
+	container Y3
+	{
+		attribute<float64> A (Rows) := Y2/C + 4.0;
+		attribute<float64> B (Rows) := A * 1.5;
+		attribute<float64> C (Rows) := B - A * 0.5;
+		attribute<float64> R1 (Rows) := C * 1.0 + B;
+		attribute<float64> R2 (Rows) := C * 2.0 + B;
+		attribute<float64> R3 (Rows) := C * 3.0 + B;
+		attribute<float64> R4 (Rows) := C * 4.0 + B;
+		attribute<float64> R5 (Rows) := C * 5.0 + B;
+		attribute<float64> R6 (Rows) := C * 6.0 + B;
+		attribute<float64> R7 (Rows) := C * 7.0 + B;
+		attribute<float64> R8 (Rows) := C * 8.0 + B;
+	}
+	container Y4
+	{
+		attribute<float64> A (Rows) := Y3/C + 5.0;
+		attribute<float64> B (Rows) := A * 1.5;
+		attribute<float64> C (Rows) := B - A * 0.5;
+		attribute<float64> R1 (Rows) := C * 1.0 + B;
+		attribute<float64> R2 (Rows) := C * 2.0 + B;
+		attribute<float64> R3 (Rows) := C * 3.0 + B;
+		attribute<float64> R4 (Rows) := C * 4.0 + B;
+		attribute<float64> R5 (Rows) := C * 5.0 + B;
+		attribute<float64> R6 (Rows) := C * 6.0 + B;
+		attribute<float64> R7 (Rows) := C * 7.0 + B;
+		attribute<float64> R8 (Rows) := C * 8.0 + B;
+	}
+	container Y5
+	{
+		attribute<float64> A (Rows) := Y4/C + 6.0;
+		attribute<float64> B (Rows) := A * 1.5;
+		attribute<float64> C (Rows) := B - A * 0.5;
+		attribute<float64> R1 (Rows) := C * 1.0 + B;
+		attribute<float64> R2 (Rows) := C * 2.0 + B;
+		attribute<float64> R3 (Rows) := C * 3.0 + B;
+		attribute<float64> R4 (Rows) := C * 4.0 + B;
+		attribute<float64> R5 (Rows) := C * 5.0 + B;
+		attribute<float64> R6 (Rows) := C * 6.0 + B;
+		attribute<float64> R7 (Rows) := C * 7.0 + B;
+		attribute<float64> R8 (Rows) := C * 8.0 + B;
+	}
+	container Y6
+	{
+		attribute<float64> A (Rows) := Y5/C + 7.0;
+		attribute<float64> B (Rows) := A * 1.5;
+		attribute<float64> C (Rows) := B - A * 0.5;
+		attribute<float64> R1 (Rows) := C * 1.0 + B;
+		attribute<float64> R2 (Rows) := C * 2.0 + B;
+		attribute<float64> R3 (Rows) := C * 3.0 + B;
+		attribute<float64> R4 (Rows) := C * 4.0 + B;
+		attribute<float64> R5 (Rows) := C * 5.0 + B;
+		attribute<float64> R6 (Rows) := C * 6.0 + B;
+		attribute<float64> R7 (Rows) := C * 7.0 + B;
+		attribute<float64> R8 (Rows) := C * 8.0 + B;
+	}
+	container Y7
+	{
+		attribute<float64> A (Rows) := Y6/C + 8.0;
+		attribute<float64> B (Rows) := A * 1.5;
+		attribute<float64> C (Rows) := B - A * 0.5;
+		attribute<float64> R1 (Rows) := C * 1.0 + B;
+		attribute<float64> R2 (Rows) := C * 2.0 + B;
+		attribute<float64> R3 (Rows) := C * 3.0 + B;
+		attribute<float64> R4 (Rows) := C * 4.0 + B;
+		attribute<float64> R5 (Rows) := C * 5.0 + B;
+		attribute<float64> R6 (Rows) := C * 6.0 + B;
+		attribute<float64> R7 (Rows) := C * 7.0 + B;
+		attribute<float64> R8 (Rows) := C * 8.0 + B;
+	}
+	container Y8
+	{
+		attribute<float64> A (Rows) := Y7/C + 9.0;
+		attribute<float64> B (Rows) := A * 1.5;
+		attribute<float64> C (Rows) := B - A * 0.5;
+		attribute<float64> R1 (Rows) := C * 1.0 + B;
+		attribute<float64> R2 (Rows) := C * 2.0 + B;
+		attribute<float64> R3 (Rows) := C * 3.0 + B;
+		attribute<float64> R4 (Rows) := C * 4.0 + B;
+		attribute<float64> R5 (Rows) := C * 5.0 + B;
+		attribute<float64> R6 (Rows) := C * 6.0 + B;
+		attribute<float64> R7 (Rows) := C * 7.0 + B;
+		attribute<float64> R8 (Rows) := C * 8.0 + B;
+	}
+	container Y9
+	{
+		attribute<float64> A (Rows) := Y8/C + 10.0;
+		attribute<float64> B (Rows) := A * 1.5;
+		attribute<float64> C (Rows) := B - A * 0.5;
+		attribute<float64> R1 (Rows) := C * 1.0 + B;
+		attribute<float64> R2 (Rows) := C * 2.0 + B;
+		attribute<float64> R3 (Rows) := C * 3.0 + B;
+		attribute<float64> R4 (Rows) := C * 4.0 + B;
+		attribute<float64> R5 (Rows) := C * 5.0 + B;
+		attribute<float64> R6 (Rows) := C * 6.0 + B;
+		attribute<float64> R7 (Rows) := C * 7.0 + B;
+		attribute<float64> R8 (Rows) := C * 8.0 + B;
+	}
+	container Export : StorageName = "='%LocalDataProjDir%/t051_Storage_Write_Csv_Memory/repro_kpis.csv'", StorageType = "gdalwrite.vect"
+	{
+		unit<uint8> KPIs := Years
+		{
+			attribute<string> name := Years/name;
+			attribute<float64> col1 := union_data(., sum(/Y0/R1), sum(/Y1/R1), sum(/Y2/R1), sum(/Y3/R1), sum(/Y4/R1), sum(/Y5/R1), sum(/Y6/R1), sum(/Y7/R1), sum(/Y8/R1), sum(/Y9/R1));
+			attribute<float64> col2 := union_data(., sum(/Y0/R2), sum(/Y1/R2), sum(/Y2/R2), sum(/Y3/R2), sum(/Y4/R2), sum(/Y5/R2), sum(/Y6/R2), sum(/Y7/R2), sum(/Y8/R2), sum(/Y9/R2));
+			attribute<float64> col3 := union_data(., sum(/Y0/R3), sum(/Y1/R3), sum(/Y2/R3), sum(/Y3/R3), sum(/Y4/R3), sum(/Y5/R3), sum(/Y6/R3), sum(/Y7/R3), sum(/Y8/R3), sum(/Y9/R3));
+			attribute<float64> col4 := union_data(., sum(/Y0/R4), sum(/Y1/R4), sum(/Y2/R4), sum(/Y3/R4), sum(/Y4/R4), sum(/Y5/R4), sum(/Y6/R4), sum(/Y7/R4), sum(/Y8/R4), sum(/Y9/R4));
+			attribute<float64> col5 := union_data(., sum(/Y0/R5), sum(/Y1/R5), sum(/Y2/R5), sum(/Y3/R5), sum(/Y4/R5), sum(/Y5/R5), sum(/Y6/R5), sum(/Y7/R5), sum(/Y8/R5), sum(/Y9/R5));
+			attribute<float64> col6 := union_data(., sum(/Y0/R6), sum(/Y1/R6), sum(/Y2/R6), sum(/Y3/R6), sum(/Y4/R6), sum(/Y5/R6), sum(/Y6/R6), sum(/Y7/R6), sum(/Y8/R6), sum(/Y9/R6));
+			attribute<float64> col7 := union_data(., sum(/Y0/R7), sum(/Y1/R7), sum(/Y2/R7), sum(/Y3/R7), sum(/Y4/R7), sum(/Y5/R7), sum(/Y6/R7), sum(/Y7/R7), sum(/Y8/R7), sum(/Y9/R7));
+			attribute<float64> col8 := union_data(., sum(/Y0/R8), sum(/Y1/R8), sum(/Y2/R8), sum(/Y3/R8), sum(/Y4/R8), sum(/Y5/R8), sum(/Y6/R8), sum(/Y7/R8), sum(/Y8/R8), sum(/Y9/R8));
+		}
+	}
+	container ZonderOpslag
+	{
+		unit<uint8> KPIs := Years
+		{
+			attribute<string> name := Years/name;
+			attribute<float64> col1 := union_data(., sum(/Y0/R1), sum(/Y1/R1), sum(/Y2/R1), sum(/Y3/R1), sum(/Y4/R1), sum(/Y5/R1), sum(/Y6/R1), sum(/Y7/R1), sum(/Y8/R1), sum(/Y9/R1));
+			attribute<float64> col2 := union_data(., sum(/Y0/R2), sum(/Y1/R2), sum(/Y2/R2), sum(/Y3/R2), sum(/Y4/R2), sum(/Y5/R2), sum(/Y6/R2), sum(/Y7/R2), sum(/Y8/R2), sum(/Y9/R2));
+			attribute<float64> col3 := union_data(., sum(/Y0/R3), sum(/Y1/R3), sum(/Y2/R3), sum(/Y3/R3), sum(/Y4/R3), sum(/Y5/R3), sum(/Y6/R3), sum(/Y7/R3), sum(/Y8/R3), sum(/Y9/R3));
+			attribute<float64> col4 := union_data(., sum(/Y0/R4), sum(/Y1/R4), sum(/Y2/R4), sum(/Y3/R4), sum(/Y4/R4), sum(/Y5/R4), sum(/Y6/R4), sum(/Y7/R4), sum(/Y8/R4), sum(/Y9/R4));
+			attribute<float64> col5 := union_data(., sum(/Y0/R5), sum(/Y1/R5), sum(/Y2/R5), sum(/Y3/R5), sum(/Y4/R5), sum(/Y5/R5), sum(/Y6/R5), sum(/Y7/R5), sum(/Y8/R5), sum(/Y9/R5));
+			attribute<float64> col6 := union_data(., sum(/Y0/R6), sum(/Y1/R6), sum(/Y2/R6), sum(/Y3/R6), sum(/Y4/R6), sum(/Y5/R6), sum(/Y6/R6), sum(/Y7/R6), sum(/Y8/R6), sum(/Y9/R6));
+			attribute<float64> col7 := union_data(., sum(/Y0/R7), sum(/Y1/R7), sum(/Y2/R7), sum(/Y3/R7), sum(/Y4/R7), sum(/Y5/R7), sum(/Y6/R7), sum(/Y7/R7), sum(/Y8/R7), sum(/Y9/R7));
+			attribute<float64> col8 := union_data(., sum(/Y0/R8), sum(/Y1/R8), sum(/Y2/R8), sum(/Y3/R8), sum(/Y4/R8), sum(/Y5/R8), sum(/Y6/R8), sum(/Y7/R8), sum(/Y8/R8), sum(/Y9/R8));
+		}
+	}
+}

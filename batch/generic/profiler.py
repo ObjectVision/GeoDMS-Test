@@ -327,6 +327,7 @@ TEST_TIMEOUTS = {
     # doordat de indicator dan ontbreekt en het log midden in een regel stopt.
     "t010_operator_test":                                  3600,
     "t050_Storage_Write_Shape_Polygon_Folder_Compare":     60,
+    "t051_Storage_Write_Csv_Memory":                       120,    # 4-11 s from 18.1.2 to 20.31.0 (2026-12-10)
     "t060_Storage_BAGSnapshot_Utrecht_GeoPackage_Compare": 1500,   # ~25m
     "t100_network_connect":                                60,
     "t101_network_od_pc4_dense":                           1200,   # ~20m
