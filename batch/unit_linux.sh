@@ -113,6 +113,15 @@ if true; then
                  "$RESULT_DIR/unit/gui/MicroTst_error.txt" \
                  $flag1 $flag2 $flag3
 
+    # ObjectVision/GeoDMS#1440: Default View on a class_breaks attribute opens a
+    # table instead of failing; graded on the exit code. This script runs a build
+    # folder (build/<config>/bin), not an installed release, so it needs no
+    # version gate as unit_flagged.bat has.
+    gui_instance "$TST_DIR/dmsscript/Issue1440_class_breaks_default_view.dmsscript" \
+                 "$TST_DIR/Unit/GUI/cfg/Issue1440_class_breaks_default_view.dms" \
+                 "" \
+                 $flag1 $flag2 $flag3
+
     # DPGeneral_explicit_supplier_error: GUI part writes .tmp, Run part verifies.
     rm -f "$GUI_RESULT_DIR/DPGeneral_explicit_supplier_error.tmp"
     gui_instance "$TST_DIR/dmsscript/DPGeneral_explicit_supplier_error.dmsscript" \

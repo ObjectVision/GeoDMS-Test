@@ -78,6 +78,18 @@ Echo.>> "%ResultFileName%"
 
 REM SECTION GUI 
 Call Unit\GUIInstance.bat "%TstDir%\dmsscript\MapViewClassification.dmsscript" "%TstDir%\Operator\cfg\MicroTst.dms" "%ResultDir%\unit\gui\MicroTst_error.txt" %flag1% %flag2% %flag3%
+REM ObjectVision/GeoDMS#1440: Default View on a class_breaks attribute opens a table instead of failing.
+REM An installed release before 20.32.0 has the error, but waits in its error dialog instead of exiting
+REM (ObjectVision/GeoDMS#1424), which would stop the suite here; such a release skips this test.
+REM 20.32.0 fails it with exit code 1. A build selector such as R64 or CR64 always runs it.
+set "Version1440=99999"
+echo %version%| findstr /r "^[0-9][0-9]*\.[0-9][0-9]*" >nul && for /f "tokens=1,2 delims=." %%a in ("%version%") do set /a "Version1440=%%a*1000+%%b"
+if %Version1440% LSS 20032 (
+	Echo SKIPPED: Issue1440_class_breaks_default_view on GeoDMS %version%, which waits in an error dialog in a /T run
+	Echo SKIPPED: Issue1440_class_breaks_default_view on GeoDMS %version%, which waits in an error dialog in a /T run >> "%ResultFileName%"
+) else (
+	Call Unit\GUIInstance.bat "%TstDir%\dmsscript\Issue1440_class_breaks_default_view.dmsscript" "%TstDir%\Unit\GUI\cfg\Issue1440_class_breaks_default_view.dms" "" %flag1% %flag2% %flag3%
+)
 
 Call ..\Unit\GUI\bat\DPGeneral_explicit_supplier_error.bat
 Call Unit\Instance.bat "%TstDir%\Unit\GUI\cfg\DPGeneral_explicit_supplier_error.dms" test_log "%ResultDir%\unit\gui\DPGeneral_ES_error.txt" %flag1% %flag2% %flag3%
