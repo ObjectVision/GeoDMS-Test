@@ -78,7 +78,8 @@ Echo.>> "%ResultFileName%"
 
 REM SECTION GUI 
 Call Unit\GUIInstance.bat "%TstDir%\dmsscript\MapViewClassification.dmsscript" "%TstDir%\Operator\cfg\MicroTst.dms" "%ResultDir%\unit\gui\MicroTst_error.txt" %flag1% %flag2% %flag3%
-REM ObjectVision/GeoDMS#1440: Default View on a class_breaks attribute opens a table instead of failing.
+REM ObjectVision/GeoDMS#1440: Default View on a class_breaks attribute opens the palette editor
+REM (ObjectVision/GeoDMS#1443) instead of failing.
 REM An installed release before 20.32.0 has the error, but waits in its error dialog instead of exiting
 REM (ObjectVision/GeoDMS#1424), which would stop the suite here; such a release skips this test.
 REM 20.32.0 fails it with exit code 1. A build selector such as R64 or CR64 always runs it.
