@@ -270,7 +270,7 @@ container Templates: Using = "Units;Classifications;geometries;Classifications/T
 					//Forward relations
 					attribute<JunctionFreeSection>             JunctionFreeSection_rel        := ConnectedParts/JunctionFreeSection_rel[ConnectedParts_rel];
 					
-					attribute<ConnectedParts>                  ConnectedParts_rel             := ConnectedParts/PartNr;
+					attribute<ConnectedParts>                  ConnectedParts_rel             := ConnectedParts/part_rel;
 					
 					attribute<bool>                            IsOrgDest_location             := IsDefined(rlookup(values, UniqueLocations/Values));
 					attribute<uint32>                          NrConnectedLinks_in_LinkSet_cleanedforJFS := pcount(LinkSet_cleanedforJFS/F1) + pcount(LinkSet_cleanedforJFS/F2);
@@ -292,7 +292,7 @@ container Templates: Using = "Units;Classifications;geometries;Classifications/T
 				
 				unit<uint32> ConnectedParts := connected_parts(LinksInsideJunctionFreeSection/F1, LinksInsideJunctionFreeSection/F2)
 				{
-					attribute<NodeSet>                         FirstNode_rel                   := invert(PartNr);
+					attribute<NodeSet>                         FirstNode_rel                   := invert(part_rel);
 					attribute<bool>                            IsJunctionFreeSection           := NodeSet/WillBeDeleted[FirstNode_rel];
 					attribute<JunctionFreeSection>             JunctionFreeSection_rel         := recollect_by_cond(ConnectedParts/IsJunctionFreeSection, ID(JunctionFreeSection));
 				}
@@ -443,9 +443,9 @@ container Templates: Using = "Units;Classifications;geometries;Classifications/T
 		
 		unit<uint32> Networks:= connected_parts(F1, F2) // Verzameling van alle netwerken, inclusief de subnetwerken.
 		{
-			attribute<uint32>   Nr_Nodes   := pcount(PartNr);
+			attribute<uint32>   Nr_Nodes   := pcount(part_rel);
 			parameter<Networks> Main       := max_index(Nr_Nodes); // uitgangspunt: het netwerk met de meeste nodes is het relevante netwerk
-			attribute<bool>     IsConnected (NodeSet_domain) := PartNr == Main;
+			attribute<bool>     IsConnected (NodeSet_domain) := part_rel == Main;
 		}
 		
 		attribute<bool> IsVerbonden (LinkSet_domain) := Networks/IsConnected[F1] && Networks/IsConnected[F2];
@@ -467,9 +467,9 @@ container Templates: Using = "Units;Classifications;geometries;Classifications/T
 		attribute<bool>                      IsVerbonden  (LinkSet_domain) := Networks/IsConnected[F1] && Networks/IsConnected[F2];
 		unit<uint32> Networks:= connected_parts(LinkSet_domain/F1, LinkSet_domain/F2) // Verzameling van alle netwerken, inclusief de subnetwerken.
 		{
-			attribute<uint32>   Nr_Nodes   := pcount(PartNr);
+			attribute<uint32>   Nr_Nodes   := pcount(part_rel);
 			parameter<Networks> Main       := max_index(Nr_Nodes); // uitgangspunt: het netwerk met de meeste nodes is het relevante netwerk
-			attribute<bool>     IsConnected   (NodeSet_domain) := PartNr == Main;
+			attribute<bool>     IsConnected   (NodeSet_domain) := part_rel == Main;
 		}
 
 		unit<uint32> NodesNotConnected := select_with_org_rel(!Networks/Isconnected)

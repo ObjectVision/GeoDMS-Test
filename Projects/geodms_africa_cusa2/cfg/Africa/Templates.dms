@@ -427,7 +427,7 @@ Container Templates  : using = "units;Geometries;classifications"
 				
 				//For visualisation
 				attribute<BaseProjection>                  geometry                       := values;
-				attribute<ConnectedParts>                  ConnectedParts_rel             := ConnectedParts/PartNr;
+				attribute<ConnectedParts>                  ConnectedParts_rel             := ConnectedParts/part_rel;
 			}
 
 			unit<uint32> LinksInsideJunctionFreeSection := select_with_org_rel(LinkSet/IsInsideJunctionFreeSection)
@@ -445,7 +445,7 @@ Container Templates  : using = "units;Geometries;classifications"
 			
 			unit<uint32> ConnectedParts := connected_parts(LinksInsideJunctionFreeSection/F1, LinksInsideJunctionFreeSection/F2)
 			{
-				attribute<NodeSet>                         FirstNode_rel                   := invert(PartNr);
+				attribute<NodeSet>                         FirstNode_rel                   := invert(part_rel);
 				attribute<bool>                            IsJunctionFreeSection           := FirstNode_rel -> WillBeDeleted;
 				attribute<JunctionFreeSection>             JunctionFreeSection_rel         := invert(JunctionFreeSection/org_rel);
 			}
@@ -663,7 +663,7 @@ Container Templates  : using = "units;Geometries;classifications"
 				
 				attribute<NodeSet>  F1     := rlookup(FromPoint, NodeSet/Values);
 				attribute<NodeSet>  F2     := rlookup(ToPoint, NodeSet/Values);
-				attribute<checkNet> NetNr  := checkNet/PartNr[F1];
+				attribute<checkNet> NetNr  := checkNet/part_rel[F1];
 				attribute<km>       NetLengith := checkNet/LengthPerPart[NetNr];
 				attribute<bool>     Select        := =Version == 'Flooded' ? 'Select_Flood' : 'Select_Normal';
 				attribute<bool>     Select_Normal := checkNet/SelNet[NetNr], IntegrityCheck = "checkNet/NoSubstantialMisses";
@@ -952,7 +952,7 @@ Container Templates  : using = "units;Geometries;classifications"
 		, DialogType = "map"
 		, DialogData = "values"
 		{
-			attribute<Networks> PartNr           := Networks/PartNr; 
+			attribute<Networks> PartNr           := Networks/part_rel; 
 			attribute<uint32>   PerNetwork_rel   := rlookup(PartNr, Networks/PerNetwork/values);
 			attribute<km>       ArcLength        := rjoin(values, PointSet/Point, PointSet/ArcLength);
 			attribute<km>       SubnetworkLength := Networks/PerNetwork/Network_length[PerNetwork_rel];
@@ -962,17 +962,17 @@ Container Templates  : using = "units;Geometries;classifications"
 		, DialogType = "map"
 		, DialogData = "NodeSet/values"
 		{
-			attribute<uint32>   Nr_Nodes       := sum(const(1, NodeSet, uint32), PartNr);
+			attribute<uint32>   Nr_Nodes       := sum(const(1, NodeSet, uint32), part_rel);
 			parameter<uint32>   MaxNrNodes     := max(Nr_Nodes);
 			parameter<Networks> Main           := rlookup(MaxNrNodes, Nr_Nodes); // uitgangspunt: het netwerk met de meeste nodes is het relevante netwerk
 
-			unit<uint32> PerNetwork := unique(PartNr)
+			unit<uint32> PerNetwork := unique(part_rel)
 			{
 				attribute<km>       Network_length := sum(NodeSet/ArcLength, NodeSet/PerNetwork_rel);
 			}
 		}
 
-		unit<uint32> NodesNotConnected := select_with_org_rel(Networks/PartNr <> Networks/main && NodeSet/SubnetworkLength < ModelParameters/MinimumSubnetwork_Size);
+		unit<uint32> NodesNotConnected := select_with_org_rel(Networks/part_rel <> Networks/main && NodeSet/SubnetworkLength < ModelParameters/MinimumSubnetwork_Size);
 	}
 
 

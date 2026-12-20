@@ -42,7 +42,7 @@ container PT_Hubs : using = "RelevantSelection"
 	attribute<Routes>      Route_rel       (StopTimes) := Trips/Route_rel[StopTimes/Trip_rel];
 	attribute<bool>        IsBTM           (StopTimes) := StopTimes/Mode_rel == Modes/V/bus || StopTimes/Mode_rel == Modes/V/tram || StopTimes/Mode_rel == Modes/V/metro;
 	attribute<bool>        DepartsTodayBTM (StopTimes) := DepartsToday && IsBTM;
-	attribute<HubClusters> HubCluster_rel  (StopTimes) := HubClusters/PartNr[StopTimes/Stop_rel];
+	attribute<HubClusters> HubCluster_rel  (StopTimes) := HubClusters/part_rel[StopTimes/Stop_rel];
 
 	//// Departure direction: the sector (E/W/N/S) of the trip to the next stop; it operationalises the 'number of directions' of the butterfly model
 	attribute<bool>        HasNextStop     (StopTimes) := IsDefined(StopTimes/NextRawStop_rel);
@@ -68,12 +68,12 @@ container PT_Hubs : using = "RelevantSelection"
 	}
 
 	unit<uint32> HubClusters := connected_parts(NearbyStopPairs/first_rel, NearbyStopPairs/second_rel)
-	, Descr = "Stop clusters: each connected group of stops is a hub candidate, and the sub-item PartNr relates each stop to its cluster."
+	, Descr = "Stop clusters: each connected group of stops is a hub candidate, and the sub-item part_rel relates each stop to its cluster."
 	{
-		attribute<Stops>    MainStop_rel       := max_index(NrDeparturesToday, PartNr), Descr = "The busiest stop of the cluster, which gives its name and geometry.";
+		attribute<Stops>    MainStop_rel       := max_index(NrDeparturesToday, part_rel), Descr = "The busiest stop of the cluster, which gives its name and geometry.";
 		attribute<rdc>      geometry           := Stops/geometry[MainStop_rel];
 		attribute<string>   ClusterName        := Stops/Name[MainStop_rel];
-		attribute<uint32>   NrStops            := pcount(PartNr);
+		attribute<uint32>   NrStops            := pcount(part_rel);
 		attribute<string>   Label              := ClusterName;
 
 		attribute<uint32>   NrDepartures_Train := sum_uint32(DepartsToday && StopTimes/Mode_rel == Modes/V/rail , HubCluster_rel);
