@@ -6,17 +6,19 @@ and ../<folder>/html/<test>.html, and to nothing else on the site. So this publi
 and the report itself; bin/, result/, *.sample.csv and the unlinked indicator logs stay here.
 
 The linked files are staged as hard links in <ResultsBaseDir>/_publish/stage, in the site's
-layout, and WinSCP synchronises that tree with /public_html/tests: it uploads a file the site
+layout, and WinSCP synchronises that tree with /tests on the web server: it uploads a file the site
 lacks or holds in another size, and deletes nothing. The other versions' columns come along:
 a version that was re-run after its last upload would otherwise link to the log of the old run.
 The report goes up last, so it never links to a file that is not there yet.
 
-Leave the comparison to WinSCP's one FTP session. Checking the 1,300 linked files with HTTP
-requests instead made the host stop answering this machine (2026-10-21).
+Leave the comparison to WinSCP's one session. Checking the 1,300 linked files with HTTP
+requests instead made the previous host stop answering this machine (2026-10-21).
 
-WinSCP logs in with a site saved in WinSCP, so no password passes through this script; WinSCP
-asks for one when the saved site does not keep it. The site is per machine: --site, or
-PublishSite in local_settings.json or the environment.
+WinSCP logs in over SFTP with a key file of this machine, which every Windows account that
+publishes can read, so nothing is set up per account. The server account sees only /tests and
+/downloads, and has to own the files in /tests: WinSCP sets the time of a file it overwrites,
+and the server refuses that for a file of another account. A key kept elsewhere: --key, or
+PublishKey in local_settings.json or the environment.
 
 Usage:
     python publish_results.py 20.24.2                 # dry run: what would be staged; no login
@@ -37,7 +39,9 @@ import urllib.request
 from pathlib import Path
 
 SITE_URL = "https://www.geodms.nl/tests"
-REMOTE_DIR = "/public_html/tests"
+REMOTE_DIR = "/tests"
+SERVER = "testreports@37.97.226.58"
+SERVER_HOST_KEY = "ssh-ed25519 255 q8aHHkM0ByZsJElikUoS68brcUaRgdGC5f+TfPpbcmc"
 
 
 def _setting(key: str, default: str) -> str:
@@ -79,9 +83,10 @@ def stage(results_base: str, rel_paths: list, stage_dir: str):
             shutil.copy2(f"{results_base}/{rel_path}", target)
 
 
-def winscp_script(site: str, stage_dir: str, report: str, preview: bool) -> str:
-    # batch mode only after the login, so WinSCP can still ask for a password the site does not keep
-    lines = [f'open "{site}"', "option batch abort", "option confirm off"]
+def winscp_script(key: str, stage_dir: str, report: str, preview: bool) -> str:
+    # batch mode before the login, so a refused key stops the script instead of asking for a password
+    lines = ["option batch abort", "option confirm off",
+             f'open sftp://{SERVER}/ -privatekey="{os.path.normpath(key)}" -hostkey="{SERVER_HOST_KEY}"']
     # -mirror: a size difference uploads the file even when the site's copy is newer
     sync = f'synchronize remote{" -preview" if preview else ""} -mirror -criteria=size -transfer=binary "{os.path.normpath(stage_dir)}" "{REMOTE_DIR}"'
     lines.append(sync)
@@ -98,7 +103,7 @@ def main():
     mode.add_argument("--preview", action="store_true", help="let WinSCP list what it would upload, without sending anything")
     mode.add_argument("--upload", action="store_true", help="upload; without --preview or --upload this is a dry run")
     parser.add_argument("--own-only", action="store_true", help="leave the other versions' columns as the site has them")
-    parser.add_argument("--site", default=_setting("PublishSite", ""), help="name of the WinSCP saved site for ftp.geodms.nl")
+    parser.add_argument("--key", default=_setting("PublishKey", "C:/LocalData/GeoDMS_Test_Publish/testreports.ppk"), help="private key (.ppk) that the web server of geodms.nl accepts")
     parser.add_argument("--winscp", default=_setting("WinSCP", "C:/Program Files (x86)/WinSCP/WinSCP.com"))
     args = parser.parse_args()
 
@@ -121,12 +126,12 @@ def main():
     print(f"  {'total':12s} {len(rel_paths):3d} files {sum(s for _, s in per_folder.values()) / 1e6:8.1f} MB")
 
     stage_dir = f"{results_base}/_publish/stage"
-    script = winscp_script(args.site or "<PublishSite>", stage_dir, report, args.preview)
+    script = winscp_script(args.key, stage_dir, report, args.preview)
     if not (args.preview or args.upload):
         print(f"\ndry run; --preview or --upload stages the files in {stage_dir} and runs WinSCP:\n{script}")
         return 0
-    if not args.site:
-        sys.exit("no WinSCP site: pass --site or set PublishSite in local_settings.json")
+    if not os.path.isfile(args.key):
+        sys.exit(f"no key {args.key}: pass --key or set PublishKey in local_settings.json")
 
     stage(results_base, rel_paths, stage_dir)
     script_path = os.path.normpath(f"{results_base}/_publish/winscp_script.txt")
