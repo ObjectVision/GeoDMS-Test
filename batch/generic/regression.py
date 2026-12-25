@@ -40,6 +40,8 @@ _HEAVY_L_SKIP_NOTE = {
     "t641":  "skipped on the Linux (.l) build: RSopen working set ~155 GB exceeds this test host's RAM (needs a >=192 GB machine); runs on Windows, where the OS page file absorbs the overflow",
     "t2000": "skipped on the Linux (.l) build: Hestia working set ~73 GB exceeds this test host's RAM (needs a >=96 GB machine); runs on Windows, where the OS page file absorbs the overflow",
     "t643":  "skipped on the Linux (.l) build: RSopen v2026.12 is national like t641, so its working set exceeds this test host's RAM (needs a >=192 GB machine); runs on Windows, where the OS page file absorbs the overflow",
+    "t408":  "not run on the Linux (.l) build: the test runs the batch script of the network model, UpdateAll.cmd, which is a cmd script",
+    "t409":  "not run on the Linux (.l) build: the test runs the batch script of the network model, UpdateAll.cmd, which is a cmd script",
 }
 
 # Tests that full.py only adds from some GeoDMS version on, because their config demands it.
@@ -47,6 +49,8 @@ _HEAVY_L_SKIP_NOTE = {
 _MIN_VERSION_NOTE = {
     "t406": ((20, 28, 0), "not run on this build: the network model config demands GeoDMS 20.28 or newer (pareto_optimal_eps)"),
     "t407": ((20, 28, 0), "not run on this build: the network model config demands GeoDMS 20.28 or newer (pareto_optimal_eps)"),
+    "t408": ((20, 28, 0), "not run on this build: the network model config demands GeoDMS 20.28 or newer (pareto_optimal_eps)"),
+    "t409": ((20, 28, 0), "not run on this build: the network model config demands GeoDMS 20.28 or newer (pareto_optimal_eps)"),
     "t642": ((20, 20, 0), "not run on this build: the RSopen v2026.12 test copy demands GeoDMS 20.20 or newer (the dms_ polygon operators; before 20.24 its buffers use geos_buffer_multi_polygon)"),
     "t643": ((20, 20, 0), "not run on this build: the RSopen v2026.12 test copy demands GeoDMS 20.20 or newer (the dms_ polygon operators; before 20.24 its buffers use geos_buffer_multi_polygon)"),
     "t612": ((17, 0, 0), "not run on this build: the LandUseModelling v2026.12 config demands GeoDMS 17 or newer (16.0.5 cannot read two of its tifs)"),
@@ -57,6 +61,11 @@ _MIN_VERSION_NOTE = {
 _HEAVY_TIER_NOTE = {
     "t641": "not run in this round: t641 is in the heavy tier (national RSopen, hours and ~250 GB), which runs only with -heavy, for instance monthly; t642 is the small RSopen test of every round",
     "t643": "not run in this round: t643 is in the heavy tier (national RSopen, hours and ~250 GB), which runs only with -heavy, for instance monthly; t642 is the small RSopen test of every round",
+    "t406": "not run in this round: t406 is in the heavy tier (the network model with four departure moments), which runs only with -heavy; t407 and t408 are the small network model tests of every round",
+    "t409": "not run in this round: t409 is in the heavy tier (the network model for all Wijk areas of the country), which runs only with -heavy; t407 and t408 are the small network model tests of every round",
+    "t408_5": "not run in this round: set E of t408 is in the heavy tier, which runs only with -heavy; a standard round runs sets A, B, C, D and F of the OD pair",
+    "t408_7": "not run in this round: set G of t408 is in the heavy tier, which runs only with -heavy; a standard round runs sets A, B, C, D and F of the OD pair",
+    "t408_8": "not run in this round: set H of t408 is in the heavy tier, which runs only with -heavy; a standard round runs sets A, B, C, D and F of the OD pair",
 }
 
 # Tests whose check is only PARTLY possible below some GeoDMS version: the cell says so, instead
@@ -540,7 +549,14 @@ TEST_DESCRIPTIONS = {
     "t405_3": "NetworkModel PBL, step 2.2: tiled model run with fence.",
     "t405_3_2": "NetworkModel PBL: indicator comparison of the fenced run.",
     "t406": "Network model for the Wijk areas of one province: the source caches, legs, chains and car caches, the outputs of six components and seven merges with their counts, then the measurement of the OD pairs.",
-    "t407": "Network model as t406, with one departure moment instead of four: the small sibling that keeps the run short.",
+    "t407": "Network model as t406, with two departure moments (07:00 and 07:15) instead of four: the small sibling that runs every round.",
+    "t408": "Network model for one OD pair, from Wijk 02 of Amersfoort to the Wijk Binnenstad of Utrecht at 07:00, with eight sets of settings (A to H), each run by UpdateAll.cmd all -variant all: the options of the pair per component and merge, and per set whether its setting changes them only as it may. Sets E, G and H run only with -heavy.",
+    "t408_9": "Network model, one OD pair: the comparison of the eight sets and the measurement.",
+    "t409": "Network model for all Wijk areas of the country, with the chains from all stops, for one departure moment: the source caches, UpdateAll.cmd all -variant all, the same call again, which must find every output complete, and the measurement.",
+    "t409_1": "Network model, country: the source caches (UpdateAll.cmd sources).",
+    "t409_2": "Network model, country: the legs, chains, car caches, six components and seven merges (UpdateAll.cmd all -variant all).",
+    "t409_3": "Network model, country: the same call again, which must calculate nothing.",
+    "t409_8": "Network model, country: the measurement of every output, the intermediate steps, the size of the run and the second call.",
     "t406_1_1": "Network model: the OSM network cache.",
     "t406_1_2": "Network model: the GTFS cache of the analysis day.",
     "t406_2": "Network model: the walking and cycling legs from the origins to the stops and from the stops to the destinations.",
@@ -1819,11 +1835,13 @@ def _step_title_html(code:str) -> str:
     return f'<span class="scode">{code}</span>{name}' if name else f'<span class="scode">{code}</span>'
 
 # The name of a model row where the words its steps share do not say it, and the line under it.
-_GROUP_TITLES = {"t405": "t405 NetworkModel NL", "t406": "t406 NetworkModel NL", "t407": "t407 NetworkModel NL"}
+_GROUP_TITLES = {"t405": "t405 NetworkModel NL", "t406": "t406 NetworkModel NL", "t407": "t407 NetworkModel NL", "t408": "t408 NetworkModel OD pair", "t409": "t409 NetworkModel country"}
 _GROUP_SUBTITLES = {
     "t405": "model code of 15 July 2024 (NetworkModel_PBL 7b712715, the closest commit), timetable of 28 September 2022: input data, then a tiled run without and with fence",
     "t406": "copy of the model of December 2026 (BAG 8 October, timetable 13 October 2026): Wijk areas of Utrecht, 4 departure moments",
-    "t407": "as t406, with 1 departure moment",
+    "t407": "as t406, with 2 departure moments",
+    "t408": "as t406, one OD pair (Amersfoort Wijk 02 to Utrecht Binnenstad, 07:00), eight sets of settings, through UpdateAll.cmd",
+    "t409": "as t406, all Wijk areas of the country, chains from all stops, 1 departure moment, through UpdateAll.cmd",
     "t641": "RSopen 2025 H2 (branch RegressieTest_wLB, revision 55cf66), national, target year 2050",
     "t642": "RSopen tag v2026.12 (9081295e), Noord-Holland, 2040 and 2050",
     "t643": "RSopen tag v2026.12 (9081295e), national, 2040 and 2050",

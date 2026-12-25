@@ -1,13 +1,16 @@
-// RegressionTest.dms: the items that the regression test of GeoDMS-Test requests next to the model (batch/full.py, test t406): the
-// pointer to the output folder that an output step writes, and the measurement of the OD pairs, travel times and prices of every output. The steps of the
-// test are the items of MakeUnlinkedData and of NetworkSetup/GenerateOutput, each in a GeoDmsRun of its own.
+// RegressionTest.dms: the items that the regression tests of GeoDMS-Test request next to the model (batch/full.py, tests t406 to t409): the
+// pointer to the output folder of a step, and the measurement of the OD pairs, travel times and prices of every output and of the caches of
+// the intermediate steps. t406 and t407 run the steps of MakeUnlinkedData and of NetworkSetup/GenerateOutput each in a GeoDmsRun of their
+// own; t408 and t409 run batch/UpdateAll.cmd, as a user of the model does. t408 measures the options of one OD pair per set of settings
+// (t408_ODPair), and t409 also checks that a second call of batch/UpdateAll.cmd calculates nothing (SecondCall).
 
 container t406_NetworkModel
-:	Descr = "The items of the test: Write_OutputDir, which an output step writes next to its output, and result_json, the measurement of the test: per component and merge the rows and the unique OD pairs of its counts files and the travel times and prices of its output files, and the size of the run."
+:	Descr = "The items of the tests: Write_OutputDir, which an output step writes next to its output, and result_json, the measurement of the test: per component and merge the rows and the unique OD pairs of its counts files and the travel times and prices of its output files, the caches of the intermediate steps and the size of the run."
 {
 	parameter<string> TempDir                 := '%LocalDataDir%/Regression/log';
 	parameter<string> results_folder_filename := TempDir + '/results_folder.txt';
 	parameter<string> results_folder          : StorageName = "= results_folder_filename", StorageType = "str", Descr = "The results folder of the running test, which batch/full.py writes in results_folder.txt.";
+	parameter<string> Test_Id                 := expand(., '%Test_Id%');
 
 	unit<uint8>  Kinds   := /Classifications/OD_Counts_Kind;
 	unit<uint8>  Groups  := /Classifications/OD_Counts_Group;
@@ -16,7 +19,7 @@ container t406_NetworkModel
 	,	Descr = "The name of the output of this GeoDmsRun step: the component, or Merge_ and the merge variant; the rows of Outputs have these names.";
 	parameter<string> Write_OutputDir := expand(., /ModelParameters/Impl/OutputDir)
 	,	StorageName = "='%LocalDataProjDir%/batch_log/output_dir_' + Step_Name + '.txt'", StorageType = "str"
-	,	Descr = "The folder with the output of this step, written to batch_log/output_dir_<Step_Name>.txt; the output step requests it first, and the measurement reads the counts files from the folder in it.";
+	,	Descr = "The folder with the output of this step, written to batch_log/output_dir_<Step_Name>.txt; in t406 and t407 the output step requests it first, in t408 and t409 NetworkSetup/GenerateOutput/OutputDir_ForBatch, which batch/UpdateAll.cmd requests for every component and merge. The measurement reads the counts files from the folder in it.";
 
 	// The components and the merge variants (ModelParameters/MergeVariants) that the test calculates.
 	unit<uint8> Outputs : nrofrows = 13
@@ -29,9 +32,10 @@ container t406_NetworkModel
 		];
 	}
 
-	// The travel times and prices in the output files themselves, as t405 measures them: per output the count, mean, minimum and maximum of
-	// the travel time and the mean price, over all its files PerBlock/tt_<moment>_<n>of<N>.parquet. The departure moments of an output are
-	// those in the header of its od_tellingen.csv (alle for WW and CC); the candidates are all moments of the part of the day and alle.
+	// The travel times and prices in the output files themselves, as t405 measures them: per output the count and mean of the travel time,
+	// its median, the rows under 15 minutes and the mean price, over all its files PerBlock/tt_<moment>_<n>of<N>.parquet. The departure
+	// moments of an output are those in the header of its od_tellingen.csv (alle for WW and CC); the candidates are all moments of the part
+	// of the day and alle.
 	unit<uint32> MomentCand := range(uint32, 0, uint32(#/ModelParameters/Impl/PartOfDay_Moments) + 1)
 	,	Descr = "The candidate moments in the file names: every departure moment of the part of the day, and alle (ModelParameters/Impl/TimeInvariant_FileMoment) for a component that does not depend on it."
 	{
@@ -39,16 +43,19 @@ container t406_NetworkModel
 			? /ModelParameters/Impl/PartOfDay_Moments/Shrt[value(id(.), /ModelParameters/Impl/PartOfDay_Moments)]
 			: /ModelParameters/Impl/TimeInvariant_FileMoment;
 	}
-	unit<uint32> Blocks := range(uint32, 0, /ModelParameters/Advanced/NumberOfOrgBlocks_All)
-	,	Descr = "The origin blocks of the output, with their part of the file name as NetworkSetup/impl/OrgBlockDomain/FileName spells it."
+	unit<uint32> Blocks := range(uint32, 0, /ModelParameters/Advanced/NumberOfOrgBlocks)
+	,	Descr = "The origin blocks of the output, with their part of the file name as NetworkSetup/impl/OrgBlockDomain/FileName spells it: one block with an OD pair (t408), else all blocks of the origins."
 	{
 		attribute<string> FileName := string(id(.) + 1) + 'of' + string(#.);
 	}
+	unit<uint32> Minutes := range(uint32, 0, 1441)
+	,	Descr = "The whole minutes of a travel time, 0 to 1440, for the median and the rows under 15 minutes; a longer travel time counts in the last.";
 
 	Template TT_File_T
-	:	Descr = "The travel times of one output file without a price column (WW, CC and Car, ComponentMerge/Read*_T)."
+	:	Descr = "The travel times of one output file without a price column (WW, CC and Car, ComponentMerge/Read*_T), with the rows per whole minute."
 	{
 		parameter<string> FileName;
+		parameter<bool>   InMinutes;
 		///
 		unit<uint32> domain : StorageName = "=FileName", StorageType = "gdal.vect", StorageReadOnly = "true"
 		{
@@ -56,14 +63,17 @@ container t406_NetworkModel
 		}
 		parameter<uint64>  Count    := uint64(#domain);
 		parameter<float64> TT_Sum   := sum(domain/Traveltime);
-		parameter<float64> TT_Min   := min(domain/Traveltime);
-		parameter<float64> TT_Max   := max(domain/Traveltime);
 		parameter<float64> PriceSum := 0d;
+		attribute<float64> TT_min     (domain) := domain/Traveltime * (InMinutes ? 1d : 1d / 60d), Descr = "The travel time in minutes.";
+		attribute</t406_NetworkModel/Minutes> Minute_rel (domain) := value(min_elem(uint32(TT_min), 1440), /t406_NetworkModel/Minutes);
+		attribute<uint32>  Hist       (/t406_NetworkModel/Minutes) := pcount(Minute_rel), Descr = "The rows per whole minute of the travel time.";
+		attribute<string>  OptionLine (domain) := string(TT_min) + ';', Descr = "Per row the travel time in minutes and an empty price, for t408_ODPair.";
 	}
 	Template TT_PriceFile_T
-	:	Descr = "The travel times and prices of one output file with a price column (the public transport components and the merges)."
+	:	Descr = "The travel times and prices of one output file with a price column (the public transport components and the merges), with the rows per whole minute."
 	{
 		parameter<string> FileName;
+		parameter<bool>   InMinutes;
 		///
 		unit<uint32> domain : StorageName = "=FileName", StorageType = "gdal.vect", StorageReadOnly = "true"
 		{
@@ -72,9 +82,11 @@ container t406_NetworkModel
 		}
 		parameter<uint64>  Count    := uint64(#domain);
 		parameter<float64> TT_Sum   := sum(domain/Traveltime);
-		parameter<float64> TT_Min   := min(domain/Traveltime);
-		parameter<float64> TT_Max   := max(domain/Traveltime);
 		parameter<float64> PriceSum := sum(domain/Price);
+		attribute<float64> TT_min     (domain) := domain/Traveltime * (InMinutes ? 1d : 1d / 60d), Descr = "The travel time in minutes.";
+		attribute</t406_NetworkModel/Minutes> Minute_rel (domain) := value(min_elem(uint32(TT_min), 1440), /t406_NetworkModel/Minutes);
+		attribute<uint32>  Hist       (/t406_NetworkModel/Minutes) := pcount(Minute_rel), Descr = "The rows per whole minute of the travel time.";
+		attribute<string>  OptionLine (domain) := string(TT_min) + ';' + string(domain/Price), Descr = "Per row the travel time in minutes and the price in euro, for t408_ODPair.";
 	}
 
 	Template Counts_T
@@ -104,6 +116,7 @@ container t406_NetworkModel
 		// The files of the output: its departure moments from the header of od_tellingen.csv, times the origin blocks.
 		parameter<bool>   HasPrice  := Name != 'WW' && Name != 'CC' && Name != 'Car', Descr = "Does the output have a price column? WW, CC and Car do not: the merge computes their price (ComponentMerge/Read*_T).";
 		parameter<bool>   InMinutes := substr(Name, 0, 6) == 'Merge_', Descr = "A merge writes its travel times in minutes, a component in whole seconds (ComponentMerge, format tag -m6).";
+		parameter<bool>   IsPT      := !InMinutes && strcount(Name, '_PT_') > 0, Descr = "Is the output that of a public transport component, whose front is on price and travel time only?";
 		unit<uint32> Moments := select_with_attr_by_cond(/t406_NetworkModel/MomentCand, strcount(Rows_Header, ';' + /t406_NetworkModel/MomentCand/name + ';') > 0)
 		,	Descr = "The departure moments in the header of od_tellingen.csv.";
 		unit<uint32> Files := combine(Moments, /t406_NetworkModel/Blocks)
@@ -111,14 +124,23 @@ container t406_NetworkModel
 			attribute<string> Path     := Dir + '/PerBlock/tt_' + Moments/name[first_rel] + '_' + /t406_NetworkModel/Blocks/FileName[second_rel] + '.parquet';
 			attribute<string> TemplateName := const(HasPrice ? 'TT_PriceFile_T' : 'TT_File_T', .);
 		}
-		container         PerFile := for_each_ne('F' + string(id(Files)), Files/TemplateName + '(' + quote(Files/Path) + ')');
+		container         PerFile := for_each_ne('F' + string(id(Files)), Files/TemplateName + '(' + quote(Files/Path) + ', ' + (InMinutes ? 'TRUE' : 'FALSE') + ')');
 		parameter<uint64>  TT_Count   := ='add(' + AsItemList('PerFile/F' + string(id(Files)) + '/Count') + ')', Descr = "The rows over all files of the output; equal to Rows when every file was read.";
 		parameter<float64> TT_Factor  := InMinutes ? 1d : 1d / 60d;
 		parameter<float64> TT_Mean    := ='add(' + AsItemList('PerFile/F' + string(id(Files)) + '/TT_Sum') + ') / float64(TT_Count) * TT_Factor', Descr = "The mean travel time in minutes.";
-		parameter<float64> TT_Min     := ='min_elem(' + AsItemList('PerFile/F' + string(id(Files)) + '/TT_Min') + ') * TT_Factor', Descr = "The shortest travel time in minutes.";
-		parameter<float64> TT_Max     := ='max_elem(' + AsItemList('PerFile/F' + string(id(Files)) + '/TT_Max') + ') * TT_Factor', Descr = "The longest travel time in minutes.";
+		attribute<uint64>  Hist       (/t406_NetworkModel/Minutes) := ='add(' + AsItemList('uint64(PerFile/F' + string(id(Files)) + '/Hist)') + ')', Descr = "The rows per whole minute of the travel time, over all files.";
+		attribute<uint64>  Cum        (/t406_NetworkModel/Minutes) := cumulate(Hist), Descr = "The rows with a travel time up to and including this minute.";
+		parameter<uint32>  TT_Median  := sum_uint32(Cum < (TT_Count + 1u64) / 2u64), Descr = "The median travel time in whole minutes: the minute in which the middle row of all files falls.";
+		parameter<uint64>  TT_Under15 := sum(id(/t406_NetworkModel/Minutes) < 15 ? Hist : 0u64), Descr = "The rows with a travel time under 15 minutes.";
 		parameter<float64> Price_Mean := ='add(' + AsItemList('PerFile/F' + string(id(Files)) + '/PriceSum') + ') / float64(TT_Count)', Descr = "The mean price in euro; only measured for an output with a price column.";
 		parameter<bool>    FilesMatch := TT_Count == Rows, Descr = "Do the files hold as many rows as od_tellingen.csv counts? FALSE when a file is missing or the counts are wrong.";
+
+		// The front of a public transport component, checked as Output/FrontCheck checks it: no row that another row of the same OD pair
+		// dominates exactly on price and travel time.
+		unit<uint32>      FrontFiles := select_with_attr_by_cond(Files, const(IsPT, Files));
+		container         PerFileFront := for_each_ne('F' + string(id(FrontFiles)), '/Output/FrontCheck/Read_T(' + quote(FrontFiles/Path) + ', 1f / 60f)');
+		parameter<uint32> Dominated  := =#FrontFiles > 0 ? 'add(' + AsItemList('PerFileFront/F' + string(id(FrontFiles)) + '/Dominated') + ')' : '0'
+		,	Descr = "The rows of a public transport component that another row of the same OD pair dominates exactly on price and travel time; must be 0. Not measured for the other outputs (0).";
 
 		parameter<string> Json     :=
 			  '{"name":"' + Name + ' rows","unit":"rows","value":' + string(Rows) + '}'
@@ -126,10 +148,16 @@ container t406_NetworkModel
 			+ ',{"name":"' + Name + ' unique pairs with a public transport chain","unit":"pairs","value":' + string(Pairs_PT) + '}'
 			+ ',{"name":"' + Name + ' count_tt","unit":"rows","value":' + string(TT_Count) + '}'
 			+ ',{"name":"' + Name + ' mean_tt","unit":"min","value":' + string(TT_Mean) + '}'
-			+ ',{"name":"' + Name + ' min_tt","unit":"min","value":' + string(TT_Min) + '}'
-			+ ',{"name":"' + Name + ' max_tt","unit":"min","value":' + string(TT_Max) + '}'
+			+ ',{"name":"' + Name + ' median_tt","unit":"min","value":' + string(TT_Median) + '}'
+			+ ',{"name":"' + Name + ' rows under 15 min","unit":"rows","value":' + string(TT_Under15) + '}'
 			+ (HasPrice ? ',{"name":"' + Name + ' mean_price","unit":"euro","value":' + string(Price_Mean) + '}' : '')
+			+ (IsPT ? ',{"name":"' + Name + ' dominated rows","unit":"rows","value":' + string(Dominated) + '}' : '')
 		,	Descr = "The metrics of this output for the measurement.";
+
+		// For t408: the options of the one OD pair, which has one file per output (one origin block and one departure moment), and the folder.
+		parameter<string> Option_Lines := AsList(/t406_NetworkModel/t408_ODPair/Set + ';' + Name + ';option;' + PerFile/F0/OptionLine + '\n', '')
+		,	Descr = "Per option of the OD pair a line: set, output, option, travel time in minutes, price in euro (empty for WW, CC and Car).";
+		parameter<string> Dir_Line     := /t406_NetworkModel/t408_ODPair/Set + ';' + Name + ';dir;' + Dir + ';\n';
 	}
 
 	container         Per_Output := for_each_ne(Outputs/name, 'Counts_T(' + quote(Outputs/name) + ')');
@@ -138,6 +166,25 @@ container t406_NetworkModel
 	parameter<uint32> NrEmpty         := sum_uint32(Pairs == 0u64), Descr = "The number of outputs without any OD pair; 0 when every component and merge has counts.";
 	attribute<bool>   FilesMatch (Outputs) := ='union_data(Outputs, ' + AsItemList('Per_Output/' + Outputs/name + '/FilesMatch') + ')';
 	parameter<uint32> NrFilesMismatch     := sum_uint32(not(FilesMatch)), Descr = "The number of outputs whose files hold another number of rows than their od_tellingen.csv; 0 when every file was read.";
+
+	// The caches of the intermediate steps, so that a difference shows in which step it begins: the legs per base set of pre- and
+	// post-transport, the chains over all stop blocks, and per departure moment the rows and the mean travel time of the car cache.
+	unit<uint8>       BaseSets          := /NetworkSetup/PublicTransport_Prep/BaseSets;
+	attribute<uint64> Legs   (BaseSets) := ='union_data(BaseSets, ' + AsItemList('uint64(#/NetworkSetup/PublicTransport_Prep/PrePostTransport/' + BaseSets/name + '/Read)') + ')', Descr = "The legs in the cache of the base set.";
+	unit<uint32>      StopBlocks        := /NetworkSetup/PublicTransport_Prep/impl/BlockDomain;
+	parameter<uint64> Chains            := ='add(' + AsItemList('uint64(#/NetworkSetup/PublicTransport_Prep/PT_Chains_Blocks/PerBlock/' + StopBlocks/name + '/Read)') + ')', Descr = "The chains in the caches of all stop blocks.";
+	parameter<string> CarMomentList     := /ModelParameters/Impl/CarTimeDependent ? AsList('TD' + /ModelParameters/Impl/MeasureMoments/TemplatableTextShrt, ' ') : /ModelParameters/Impl/Car_CongestionMoment_ForDirect
+	,	Descr = "The moments of the car caches that the model reads, as MakeUnlinkedData/Step4_DirectCar/Moments lists them.";
+	unit<uint8>       CarCaches         := select_with_attr_by_cond(/NetworkSetup/PublicTransport_Prep/Direct/CarMoments, IsDefined(strpos(' ' + CarMomentList + ' ', ' ' + /NetworkSetup/PublicTransport_Prep/Direct/CarMoments/name + ' ')));
+	attribute<uint64> CarRows   (CarCaches) := ='union_data(CarCaches, ' + AsItemList('#/NetworkSetup/PublicTransport_Prep/Direct/CarPerMoment/' + CarCaches/name + '/Read_Car') + ')', Descr = "The routes in the car cache of the moment.";
+	attribute<float64> CarMeanTT (CarCaches) := ='union_data(CarCaches, ' + AsItemList('mean(float64(/NetworkSetup/PublicTransport_Prep/Direct/CarPerMoment/' + CarCaches/name + '/Read_Car/impedance)) / 60d') + ')', Descr = "The mean travel time of the routes in the car cache of the moment, in minutes.";
+
+	parameter<string> Steps_Json :=
+		  AsList('{"name":"Legs ' + BaseSets/name + '","unit":"legs","value":' + string(Legs) + '}', ',')
+		+ ',{"name":"Public transport chains","unit":"chains","value":' + string(Chains) + '}'
+		+ ',' + AsList('{"name":"Car cache ' + CarCaches/name + ' rows","unit":"rows","value":' + string(CarRows) + '}'
+		             + ',{"name":"Car cache ' + CarCaches/name + ' mean_tt","unit":"min","value":' + string(CarMeanTT) + '}', ',')
+	,	Descr = "The metrics of the caches of the intermediate steps.";
 
 	parameter<string> Size_Json :=
 		  '{"name":"Origins","unit":"areas","value":' + string(/ModelParameters/Impl/NrOrgs_All) + '}'
@@ -150,13 +197,72 @@ container t406_NetworkModel
 		+ ',{"name":"Outputs whose files differ from their counts","unit":"outputs","value":' + string(NrFilesMismatch) + '}'
 	,	Descr = "The size of the run: the origins and destinations, the stops of the timetable and those that the origins reach, the stop blocks of the chain step, and the outputs without OD pairs.";
 
+	// t409: the second of two identical calls of batch/UpdateAll.cmd all -variant all must find every output complete and calculate
+	// nothing. The status file of the script holds the lines of both calls; the second starts at the last line of a call with -variant all
+	// (the call per variant that the script makes itself names its variant).
+	container SecondCall
+	:	Descr = "For t409: the steps that the second call of batch/UpdateAll.cmd calculated, which must be 0, and the outputs that it found complete."
+	{
+		parameter<string> Status_Text : StorageName = "%LocalDataProjDir%/batch_log/UpdateAll_status.txt", StorageType = "str", StorageReadOnly = "true", Descr = "The status file of batch/UpdateAll.cmd, with a line per step of every call.";
+		parameter<uint32> End_Pos     := strrpos(Status_Text, 'UpdateAll all -variant all '), Descr = "Where the last line of the last call with -variant all starts: its line done, or FAILED when it failed.";
+		parameter<string> Last_Call   := substr(Status_Text, strrpos(substr(Status_Text, 0, End_Pos), 'UpdateAll all -variant all ')), Descr = "The lines of the last call with -variant all, from its line started on; the calls per variant in between name their own variant, not all.";
+		parameter<uint32> Sources     := strcount(Last_Call, '=== sources: '), Descr = "The source caches that the call made.";
+		parameter<uint32> CarCaches   := strcount(Last_Call, '--- direct car trip: cache for '), Descr = "The car caches that the call made.";
+		parameter<uint32> Legs        := strcount(Last_Call, ' legs: start'), Descr = "The steps that wrote the legs of a component whose output was not complete.";
+		parameter<uint32> Chains      := strcount(Last_Call, '--- chains: the stop blocks'), Descr = "The chain steps.";
+		parameter<uint32> Outputs     := strcount(Last_Call, ': a file per origin block'), Descr = "The output steps of a component or merge.";
+		parameter<uint32> Calculated  := Sources + CarCaches + Legs + Chains + Outputs;
+		parameter<uint32> Complete    := strcount(Last_Call, ' is complete in '), Descr = "The outputs that the call found complete: per merge variant its components and its merge, 31 for the seven variants.";
+		parameter<string> Json :=
+			  '{"name":"Steps that the second call of UpdateAll calculated","unit":"steps","value":' + string(Calculated) + '}'
+			+ ',{"name":"Outputs that the second call of UpdateAll found complete","unit":"outputs","value":' + string(Complete) + '}';
+	}
+
+	parameter<string> Area_Text := /ModelParameters/Orgset == 'Wijk' ? 'all Wijk areas of the country' : 'the Wijk areas of ' + expand(., '%Test_Province%')
+	,	Descr = "The origins and destinations of the test, for the title of the measurement.";
 	parameter<string> result_json :=
-		  '{"schema":2,"test":"' + expand(., '%Test_Id%') + '","kind":"reference_comparison"'
-		+ ',"title":"Network model: six components and seven merges for the areas of one province"'
-		+ ',"compared":"rows, unique OD pairs, travel times and prices per component and merge, and the size of the run, for the Wijk areas of ' + expand(., '%Test_Province%') + ' with ' + expand(., '%Test_NrMoments%') + ' departure moments"'
-		+ ',"reference":{"source":"reference-file","compare":"scalar","path":"references.json:' + expand(., '%Test_Id%') + '"}'
-		+ ',"metrics":[' + Size_Json + ',' + AsList(Json, ',') + ']}'
+		  '{"schema":2,"test":"' + Test_Id + '","kind":"reference_comparison"'
+		+ ',"title":"Network model: six components and seven merges for ' + Area_Text + '"'
+		+ ',"compared":"rows, unique OD pairs, travel times and prices per component and merge, the caches of the intermediate steps and the size of the run, for ' + Area_Text + ' with ' + expand(., '%Test_NrMoments%') + ' departure moments'
+		+ (Test_Id == 't409' ? ', and the steps that a second call of batch/UpdateAll.cmd calculated' : '') + '"'
+		+ ',"reference":{"source":"reference-file","compare":"scalar","path":"references.json:' + Test_Id + '"}'
+		+ ',"metrics":[' + Size_Json + ',' + Steps_Json + ',' + AsList(Json, ',') + SecondCall_Json + ']}'
 	,	StorageType = "str"
-	,	StorageName = "= results_folder + '/' + expand(., '%Test_Id%') + '_8_NetworkModel_Results.result.json'"
+	,	StorageName = "= results_folder + '/' + Test_Id + '_8_NetworkModel_Results.result.json'"
 	,	Descr = "The measurement of the test, on a row of its own, so that a step that fails shows red; it reads the counts files that the output steps and the counts steps of the merges wrote.";
+	parameter<string> SecondCall_Json := =Test_Id == 't409' ? quote(',') + ' + SecondCall/Json' : quote('')
+	,	Descr = "The metrics of SecondCall, only for t409; the other tests do not run batch/UpdateAll.cmd and have no status file.";
+
+	// t408: per set of settings the options of the one OD pair in every output, and the rows of the three layers of the gpkg that a
+	// component writes for an OD pair. batch/full.py requests Write after batch/UpdateAll.cmd all -variant all of the set; the
+	// script batch/network_tests.py compares the sets and writes the measurement.
+	container t408_ODPair
+	:	Descr = "For t408: the options of the OD pair in every output and the rows of the layers of the gpkg of every component, for the set of settings Test_Set."
+	{
+		parameter<string> Set := expand(., '%Test_Set%');
+		unit<uint8> Comps := select_with_attr_by_cond(/t406_NetworkModel/Outputs, id(/t406_NetworkModel/Outputs) < 6b), Descr = "The six components, the first rows of Outputs.";
+		Template Gpkg_T
+		{
+			parameter<string> Name;
+			///
+			parameter<string> FileName := ='/t406_NetworkModel/Per_Output/' + Name + '/Dir + ''/PerBlock/od_'' + min(/t406_NetworkModel/Per_Output/' + Name + '/Moments/name) + ''.gpkg''';
+			container gpkg : StorageName = "=FileName", StorageType = "gdal.vect", StorageReadOnly = "true"
+			{
+				unit<uint32> od_options;
+				unit<uint32> od_parts;
+				unit<uint32> od_links;
+			}
+			parameter<string> Lines :=
+				  /t406_NetworkModel/t408_ODPair/Set + ';' + Name + ';od_options;' + string(#gpkg/od_options) + ';\n'
+				+ /t406_NetworkModel/t408_ODPair/Set + ';' + Name + ';od_parts;' + string(#gpkg/od_parts) + ';\n'
+				+ /t406_NetworkModel/t408_ODPair/Set + ';' + Name + ';od_links;' + string(#gpkg/od_links) + ';\n';
+		}
+		container         PerComp     := for_each_ne(Comps/name, 'Gpkg_T(' + quote(Comps/name) + ')');
+		attribute<string> OutputText (/t406_NetworkModel/Outputs) := ='union_data(/t406_NetworkModel/Outputs, ' + AsItemList('/t406_NetworkModel/Per_Output/' + /t406_NetworkModel/Outputs/name + '/Dir_Line + /t406_NetworkModel/Per_Output/' + /t406_NetworkModel/Outputs/name + '/Option_Lines') + ')';
+		attribute<string> GpkgText   (Comps) := ='union_data(Comps, ' + AsItemList('PerComp/' + Comps/name + '/Lines') + ')';
+		parameter<string> Write := 'set;output;kind;value1;value2\n' + AsList(OutputText, '') + AsList(GpkgText, '')
+		,	StorageType = "str"
+		,	StorageName = "= /t406_NetworkModel/results_folder + '/t408_' + Set + '_options.csv'"
+		,	Descr = "The options of the set in t408_<set>_options.csv in the results folder: per output its folder and per option the travel time in minutes and the price in euro, and per component the rows of the layers of its gpkg.";
+	}
 }

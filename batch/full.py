@@ -262,8 +262,13 @@ _ON_DEMAND_TESTS = ()
 # The heavy tier: tests that take hours and most of a large machine, so that a standard round, which
 # should be short enough to run after every build, leaves them out. They run with -heavy (for instance
 # monthly) or when a -tests filter names them. Their small siblings run in every round: t642 (RSopen
-# v2026.12 for Noord-Holland) for t643 and t641. Keep in sync with _HEAVY_TIER_NOTE in regression.py.
-_HEAVY_TESTS = ("t641", "t643")
+# v2026.12 for Noord-Holland) for t643 and t641, t407 (the network model with two departure moments)
+# and t408 (one OD pair) for t406 (four departure moments) and t409 (the network model for all Wijk
+# areas of the country). Sets E, G and H of t408 (t408_5, t408_7, t408_8) are in the heavy tier as well:
+# the design in GeoDMS-Test#40 moves them there when the eight sets together take more than an hour, and
+# they took 77 minutes on 25 December 2026, of which E, G and H 34; batch/network_tests.py leaves their
+# values out when they did not run. Keep in sync with _HEAVY_TIER_NOTE in regression.py.
+_HEAVY_TESTS = ("t641", "t643", "t406", "t409", "t408_5", "t408_7", "t408_8")
 
 def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression_test_paths:dict, result_paths:dict, version:str, MT1:str, MT2:str, MT3:str, SP:str="") -> list:
     exps = []
@@ -543,7 +548,7 @@ def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression
     # (Test_Province, Test_NrMoments), taken from the environment of the harness, GEODMS_Overridable_Test_Province and
     # GEODMS_Overridable_Test_NrMoments (default Utrecht and 4). The source data has folders of its own, which GEODMS_Overridable_NetworkModel_Dir
     # and GEODMS_Overridable_NetworkModel_PrivDir in the environment of the harness replace; t405 keeps its data.
-    # t407 is the same chain with 1 departure moment, in a project folder of its own (Test_Id names the result file of the measurement).
+    # t407 is the same chain with 2 departure moments, in a project folder of its own (Test_Id names the result file of the measurement).
     # The config demands 20.28 (pareto_optimal_eps); before 20.29 the data comes from the _pre2029 copies (#1349).
     _NETWORKMODEL_MIN_VERSION = (20, 28, 0)
     def _network_chain(test, projdir_name, nr_moments):
@@ -598,9 +603,115 @@ def get_experiments(local_machine_parameters:dict, geodms_paths:dict, regression
             else:
                 regression_test_paths[_k] = _v
 
+    # t408 and t409 run the model as a user does, with its script batch/UpdateAll.cmd (the copy in the project folder of the test),
+    # which runs every step in a GeoDmsRun of its own, skips what is complete and writes its logs and status file to batch_log in the
+    # project folder of the test. GEODMS_EXE points it at the engine under test. The settings that a test changes are environment
+    # variables GEODMS_Overridable_Test_<name> of ConfigSettings/Overridable, because the script gives only its own -set settings to
+    # GeoDMS, and an argument with a comma does not survive the command line of the harness. The script is a cmd script, so these
+    # tests run on Windows only.
+    _nm_updateall = f"{regression_test_paths["projectsDir"]}/NetworkModel_RegressieTest_v2/batch/UpdateAll.cmd"
+    _nm_test_keys = ("GEODMS_Overridable_NetworkModel_Dir", "GEODMS_Overridable_NetworkModel_PrivDir", "GEODMS_DIRECTORIES_LOCALDATAPROJDIR",
+                     "GEODMS_Overridable_Test_Province", "GEODMS_Overridable_Test_NrMoments", "GEODMS_Overridable_Test_Id", "GEODMS_Overridable_Test_Set",
+                     "GEODMS_Overridable_Test_OD_Origin", "GEODMS_Overridable_Test_OD_Destination", "GEODMS_Overridable_Test_OD_DepartureTime",
+                     "GEODMS_Overridable_Test_OD_MergeCriteria", "GEODMS_Overridable_Test_MinimiseCriteria", "GEODMS_Overridable_Test_ChainParetoTimeEpsilon",
+                     "GEODMS_Overridable_Test_CarFrontEpsilon", "GEODMS_Overridable_Test_CarTD_Search", "GEODMS_Overridable_Test_MaxStopBlockSize",
+                     "GEODMS_Overridable_Test_ParetoLegs_R", "GEODMS_Overridable_Test_OriginStopsOnly", "GEODMS_Overridable_RunComponent",
+                     "GEODMS_Overridable_Variant", "GEODMS_Overridable_Orgset", "GEODMS_Overridable_Destset", "GEODMS_EXE")
+
+    def _updateall_chain(test, projdir_name, settings, steps):
+        """steps: (row name, 'updateall' and its arguments, or 'geodms' and the requested items, settings of this step, folders to remove first)."""
+        saved = {k: regression_test_paths.get(k) for k in _nm_test_keys}
+        alt = local_machine_parameters["RegressionTestsAltSourceDataDir"]
+        projdir = f"{local_machine_parameters["LocalDataDirRegression"]}/{projdir_name}"
+        cfg = f"{regression_test_paths["projectsDir"]}/NetworkModel_RegressieTest_v2/cfg/main.dms"
+        base = {
+            "GEODMS_Overridable_NetworkModel_Dir":     os.environ.get("GEODMS_Overridable_NetworkModel_Dir", f"{alt}/NetworkModel{_MMD_DATA_SUFFIX}"),
+            "GEODMS_Overridable_NetworkModel_PrivDir": os.environ.get("GEODMS_Overridable_NetworkModel_PrivDir", f"{alt}/NetworkModel_priv{_MMD_DATA_SUFFIX}"),
+            "GEODMS_DIRECTORIES_LOCALDATAPROJDIR":     projdir,
+            "GEODMS_Overridable_Test_Province":        "Utrecht",
+            "GEODMS_Overridable_Test_Id":              test,
+            "GEODMS_EXE":                              os.path.normpath(geodms_paths["GeoDmsRunPath"].replace('"', "")),
+        }
+        for name, kind, what, step_settings, clean in steps:
+            for k in _nm_test_keys:
+                regression_test_paths.pop(k, None)
+            regression_test_paths.update(base)
+            regression_test_paths.update(settings)
+            regression_test_paths.update(step_settings)
+            env = regression.get_full_regression_test_environment_string(local_machine_parameters, geodms_paths, regression_test_paths, result_paths)
+            if kind == "updateall":
+                cmd = f"\"{_nm_updateall}\" {what}"
+            elif kind == "python":
+                cmd = f"\"{Path(sys.executable).as_posix()}\" \"{Path(__file__).resolve().parent.as_posix()}/network_tests.py\" {what}"
+            else:
+                cmd = f"{geodms_paths["GeoDmsRunPath"]} /L{result_paths["results_log_folder"]}/{name}.txt /{MT1} /{MT2} /{MT3} {SP}{cfg} {what}"
+            regression.add_exp(exps, name=f"{result_folder_name}__{name}", cmd=cmd, exp_fldr=f"{result_paths["results_folder"]}", env=env,
+                               log_fn=f"{result_paths["results_log_folder"]}/{name}.txt" if kind == "geodms" else None, pre_clean=list(clean))
+        for k, v in saved.items():
+            if v is None:
+                regression_test_paths.pop(k, None)
+            else:
+                regression_test_paths[k] = v
+
+    # t408: one OD pair (ModelParameters OD_Origin, OD_Destination, OD_DepartureTime: from Wijk 02 of Amersfoort to the
+    # Wijk Binnenstad of Utrecht at 07:00, a pair with train options in every public transport component and ten car routes in
+    # the output of t407) with eight sets of settings, A to H. Each set is a call of UpdateAll.cmd all -variant all,
+    # which calculates only what the set changes against the caches of the sets before it (their signatures differ), and a GeoDmsRun
+    # that writes the options of the pair in all 13 outputs to t408_<set>_options.csv; batch/network_tests.py compares the sets and
+    # writes the measurement. A is the base, each other set changes one setting (README.md of the copy, and network_tests.py).
+    _t408_base = {"GEODMS_Overridable_Test_OD_Origin": "WK030702", "GEODMS_Overridable_Test_OD_Destination": "WK034406",
+                  "GEODMS_Overridable_Test_OD_DepartureTime": "07:00", "GEODMS_Overridable_Test_NrMoments": "1",
+                  "GEODMS_Overridable_Test_OD_MergeCriteria": "Price,Time,Car,Bike"}
+    _t408_sets = [
+        ("A", {}, ""),
+        ("B", {"GEODMS_Overridable_Test_OD_MergeCriteria": "Price,Time"}, ""),
+        ("C", {"GEODMS_Overridable_Test_OD_MergeCriteria": "Time"}, ""),
+        ("D", {"GEODMS_Overridable_Test_MinimiseCriteria": "Time"}, ""),
+        ("E", {"GEODMS_Overridable_Test_ChainParetoTimeEpsilon": "0", "GEODMS_Overridable_Test_CarFrontEpsilon": "0"}, ""),
+        ("F", {"GEODMS_Overridable_Test_CarTD_Search": "scalar"}, ""),
+        # The size of a stop block is not in the signature of the chain cache, so G gets an OutputLabel of its own: its output would
+        # otherwise land in the folders of A, which the script then finds complete.
+        ("G", {"GEODMS_Overridable_Test_MaxStopBlockSize": "52"}, " -set OutputLabel b2025_blk52"),
+        ("H", {"GEODMS_Overridable_Test_ParetoLegs_R": "FALSE"}, ""),
+    ]
+    def _t408_steps():
+        steps = []
+        for i, (s, delta, args) in enumerate(_t408_sets, 1):
+            st = dict(delta, GEODMS_Overridable_Test_Set=s)
+            # The first set clears the whole project folder, so every round starts from the source data.
+            steps.append((f"t408_{i}_1_ODPair_{s}_UpdateAll", "updateall", f"all -variant all{args}", st,
+                          [f"{local_machine_parameters["LocalDataDirRegression"]}/NetworkModel_RegressieTest_v2_odpair"] if i == 1 else []))
+            steps.append((f"t408_{i}_2_ODPair_{s}_Options", "geodms", "/t406_NetworkModel/t408_ODPair/Write", st,
+                          [f"{result_paths["results_folder"]}/result/t408_{s}_options.csv"]))
+        steps.append(("t408_9_ODPair_Results", "python", f"t408 \"{result_paths["results_folder"]}/result\"", {}, []))
+        return steps
+
+    # t409 (heavy tier): the whole model for all Wijk areas of the country (Orgset and Destset Wijk), with the chains from all stops
+    # (PT_Chains_OriginStopsOnly FALSE, as in production), for one departure moment, 07:00 of the morning: first the source caches,
+    # then UpdateAll.cmd all -variant all, which makes the six components and the seven merges, then the same call once more, which
+    # must find everything complete and calculate nothing, and then the measurement of t406, which for t409 also counts the steps
+    # of the second call (RegressionTest.dms, SecondCall). The source step names a merge variant: without one the settings check
+    # of UpdateAll.cmd judges the variant of ModelParameters, which has pre-transport types and no post-transport type, and stops.
+    # The source caches do not depend on the variant.
+    _t409_settings = {"GEODMS_Overridable_Test_NrMoments": "1", "GEODMS_Overridable_Test_OriginStopsOnly": "FALSE"}
+    _t409_area = "-set Orgset Wijk -set Destset Wijk"
+    def _t409_steps():
+        projdir = f"{local_machine_parameters["LocalDataDirRegression"]}/NetworkModel_RegressieTest_v2_country"
+        return [
+            ("t409_1_Country_Sources",     "updateall", f"sources -variant WW__W_PT_W {_t409_area}", {}, [projdir]),
+            ("t409_2_Country_UpdateAll",   "updateall", f"all -variant all {_t409_area}", {}, []),
+            ("t409_3_Country_SecondCall",  "updateall", f"all -variant all {_t409_area}", {}, []),
+            ("t409_8_NetworkModel_Results", "geodms",   "/t406_NetworkModel/result_json",
+             {"GEODMS_Overridable_Orgset": "Wijk", "GEODMS_Overridable_Destset": "Wijk", "GEODMS_Overridable_RunComponent": "W_PT_W"}, []),
+        ]
+
     if not _vm or tuple(int(g) for g in _vm.groups()) >= _NETWORKMODEL_MIN_VERSION:
         _network_chain("t406", "NetworkModel_RegressieTest_v2", os.environ.get("GEODMS_Overridable_Test_NrMoments", "4"))
-        _network_chain("t407", "NetworkModel_RegressieTest_v2_1moment", "1")
+        # t407: two departure moments, 07:00 and 07:15 (since 24 December 2026; one before), in the project folder it always had.
+        _network_chain("t407", "NetworkModel_RegressieTest_v2_1moment", "2")
+        if not geodms_paths.get("GeoDmsRunPrefix"):
+            _updateall_chain("t408", "NetworkModel_RegressieTest_v2_odpair", _t408_base, _t408_steps())
+            _updateall_chain("t409", "NetworkModel_RegressieTest_v2_country", _t409_settings, _t409_steps())
 
     regression_test_paths["GEODMS_DIRECTORIES_LOCALDATAPROJDIR"] = f"{local_machine_parameters["LocalDataDirRegression"]}/2UP"
     env_vars = regression.get_full_regression_test_environment_string(local_machine_parameters, geodms_paths, regression_test_paths, result_paths)
@@ -1018,7 +1129,9 @@ def run_full_regression_test(version:str="20.0.1.m", MT1="S1", MT2="S2", MT3="S3
         action="store_true",
         help=(
             "Also run the heavy tier (_HEAVY_TESTS: t641 and t643, national RSopen, "
-            "hours each and ~250 GB of commit). Off by default so that a standard "
+            "hours each and ~250 GB of commit; t406 and t409, the network model with "
+            "four departure moments and for the whole country; sets E, G and H of "
+            "t408, the OD pair). Off by default so that a standard "
             "round stays short enough to run after every build; run it for instance "
             "monthly. A -tests filter that names a heavy test runs it without -heavy."
         ),

@@ -121,7 +121,7 @@ class Experiment:
 
 def readLog(log_filename, filter=None):
     ret = {"time":[], "text":[]}
-    if not os.path.exists(log_filename):
+    if not log_filename or not os.path.exists(log_filename):
         return ret
 
     # Decode explicitly, and never let one odd byte kill a multi-hour run.
@@ -374,33 +374,33 @@ TEST_TIMEOUTS = {
     "t612_LandUseModelling":                               900,
     "t641_1_RSopen_MakeBaseData":                          5400,   # 90m cap (bench ~34m warm; ~57m from-scratch BaseData regen on .m)
     "t641_2_RSopen_Allocatie":                             10800,  # 3h cap (benchmark ~20m on .m; cap is a hang-guard. With the x2 linux factor -> 6h: a swap-bound .l run on a 128 GB host (~155 GB working set, RunAllLinuxTests) writes correct output but needs >2h -- it was tree-killed mid Y2040 with zero errors at the old cap)
-    # t407 (network model, one departure moment): five times the duration measured on 20.31.0.m (OVSRV05, 2026-12-08), rounded up to whole minutes, at least 2 minutes
-    "t407_1_1_NetworkModel_Sources_OSM":                   420,
-    "t407_1_2_NetworkModel_Sources_GTFS":                  1140,
-    "t407_2_NetworkModel_Legs":                            480,
-    "t407_3_NetworkModel_Chains":                          720,
-    "t407_4_NetworkModel_CarCaches":                       2460,
-    "t407_5_1_NetworkModel_Output_WW":                     360,
-    "t407_5_2_NetworkModel_Output_CC":                     180,
-    "t407_5_3_NetworkModel_Output_Car":                    120,
-    "t407_5_4_NetworkModel_Output_W_PT_W":                 120,
-    "t407_5_5_NetworkModel_Output_Crm_PT_W":               120,
-    "t407_5_6_NetworkModel_Output_Crm_PT_ovfC":            120,
-    "t407_6_1_NetworkModel_Merge_WW__W_PT_W":              120,
-    "t407_6_2_NetworkModel_Merge_WW__CC__W_PT_W__Crm_PT_W": 120,
-    "t407_6_3_NetworkModel_Merge_Auto":                    120,
-    "t407_6_4_NetworkModel_Merge_WW__W_PT_W__Car":         120,
-    "t407_6_5_NetworkModel_Merge_WW__CC__W_PT_W__Crm_PT_W__Car": 120,
-    "t407_6_6_NetworkModel_Merge_WW__CC__W_PT_W__Crm_PT_ovfC": 120,
-    "t407_6_7_NetworkModel_Merge_WW__CC__W_PT_W__Crm_PT_ovfC__Car": 120,
-    "t407_7_1_NetworkModel_MergeCounts_WW__W_PT_W":        120,
-    "t407_7_2_NetworkModel_MergeCounts_WW__CC__W_PT_W__Crm_PT_W": 120,
-    "t407_7_3_NetworkModel_MergeCounts_Auto":              120,
-    "t407_7_4_NetworkModel_MergeCounts_WW__W_PT_W__Car":   120,
-    "t407_7_5_NetworkModel_MergeCounts_WW__CC__W_PT_W__Crm_PT_W__Car": 120,
-    "t407_7_6_NetworkModel_MergeCounts_WW__CC__W_PT_W__Crm_PT_ovfC": 120,
-    "t407_7_7_NetworkModel_MergeCounts_WW__CC__W_PT_W__Crm_PT_ovfC__Car": 120,
-    "t407_8_NetworkModel_Results":                         120,
+    # t407 (network model, two departure moments since 24 December 2026): five times the duration measured on the local msbuild of main 9049665a5 (21.0.0 sources, OVSRV05, 24 December 2026), rounded up to whole minutes, at least 10 minutes, which leaves room for the slow writes of .l to /mnt/c that killed six t406_6 steps at 240 s
+    "t407_1_1_NetworkModel_Sources_OSM":                   720,
+    "t407_1_2_NetworkModel_Sources_GTFS":                  1440,
+    "t407_2_NetworkModel_Legs":                            660,
+    "t407_3_NetworkModel_Chains":                          1020,
+    "t407_4_NetworkModel_CarCaches":                       4980,
+    "t407_5_1_NetworkModel_Output_WW":                     600,
+    "t407_5_2_NetworkModel_Output_CC":                     600,
+    "t407_5_3_NetworkModel_Output_Car":                    600,
+    "t407_5_4_NetworkModel_Output_W_PT_W":                 600,
+    "t407_5_5_NetworkModel_Output_Crm_PT_W":               600,
+    "t407_5_6_NetworkModel_Output_Crm_PT_ovfC":            600,
+    "t407_6_1_NetworkModel_Merge_WW__W_PT_W":              600,
+    "t407_6_2_NetworkModel_Merge_WW__CC__W_PT_W__Crm_PT_W": 600,
+    "t407_6_3_NetworkModel_Merge_Auto":                    600,
+    "t407_6_4_NetworkModel_Merge_WW__W_PT_W__Car":         600,
+    "t407_6_5_NetworkModel_Merge_WW__CC__W_PT_W__Crm_PT_W__Car": 600,
+    "t407_6_6_NetworkModel_Merge_WW__CC__W_PT_W__Crm_PT_ovfC": 600,
+    "t407_6_7_NetworkModel_Merge_WW__CC__W_PT_W__Crm_PT_ovfC__Car": 600,
+    "t407_7_1_NetworkModel_MergeCounts_WW__W_PT_W":        600,
+    "t407_7_2_NetworkModel_MergeCounts_WW__CC__W_PT_W__Crm_PT_W": 600,
+    "t407_7_3_NetworkModel_MergeCounts_Auto":              600,
+    "t407_7_4_NetworkModel_MergeCounts_WW__W_PT_W__Car":   600,
+    "t407_7_5_NetworkModel_MergeCounts_WW__CC__W_PT_W__Crm_PT_W__Car": 600,
+    "t407_7_6_NetworkModel_MergeCounts_WW__CC__W_PT_W__Crm_PT_ovfC": 600,
+    "t407_7_7_NetworkModel_MergeCounts_WW__CC__W_PT_W__Crm_PT_ovfC__Car": 600,
+    "t407_8_NetworkModel_Results":                         600,
     # t642 (RSopen v2026.12, Noord-Holland): five times the duration measured on 20.31.0.m (OVSRV05, 2026-12-08),
     # rounded up to whole minutes, at least 2 minutes. Measured: 72, 131, 228, 90, 375, 310, 310 and 5 s (25 min in all).
     "t642_1_RSopen_BaseData_Run1": 360,
@@ -423,6 +423,32 @@ TEST_TIMEOUTS = {
     "t643_3_RSopen_Allocatie_Y2040":                       10800,
     "t643_3_RSopen_Allocatie_Y2050":                       10800,
     "t643_4_RSopen_Uitkomsten":                            900,
+    # t408 (network model, one OD pair, eight sets of settings through UpdateAll.cmd): five times the duration of each set on the local msbuild
+    # of main 9049665a5 (OVSRV05, 25 December 2026, the pair Amersfoort Wijk 02 to Utrecht Binnenstad), rounded up to whole minutes, at least
+    # 10 minutes: A 1348 s, which makes every cache, B 172, C 179, D 652, E 679, F 185, G 750 (stop blocks of 52), H 628.
+    "t408_1_1_ODPair_A_UpdateAll":                         6780,
+    "t408_2_1_ODPair_B_UpdateAll":                         900,
+    "t408_3_1_ODPair_C_UpdateAll":                         900,
+    "t408_4_1_ODPair_D_UpdateAll":                         3300,
+    "t408_5_1_ODPair_E_UpdateAll":                         3420,
+    "t408_6_1_ODPair_F_UpdateAll":                         960,
+    "t408_7_1_ODPair_G_UpdateAll":                         3780,
+    "t408_8_1_ODPair_H_UpdateAll":                         3180,
+    "t408_1_2_ODPair_A_Options":                            600,
+    "t408_2_2_ODPair_B_Options":                            600,
+    "t408_3_2_ODPair_C_Options":                            600,
+    "t408_4_2_ODPair_D_Options":                            600,
+    "t408_5_2_ODPair_E_Options":                            600,
+    "t408_6_2_ODPair_F_Options":                            600,
+    "t408_7_2_ODPair_G_Options":                            600,
+    "t408_8_2_ODPair_H_Options":                            600,
+    "t408_9_ODPair_Results":                               600,
+    # t409 (the country, heavy tier): the same rule on its trial run of 25 December 2026: the sources 381 s, the first call of UpdateAll.cmd
+    # 8,167 s (the car cache 4,457 s and the chains 1,668 s of it), the second call 123 s, the measurement 58 s.
+    "t409_1_Country_Sources":                              1920,
+    "t409_2_Country_UpdateAll":                            40860,
+    "t409_3_Country_SecondCall":                           660,
+    "t409_8_NetworkModel_Results":                         600,
     "t710_2UP":                                            360,
     "t720_2BURP":                                          3600,
     "t810_ValLuisa":                                       1500,
@@ -441,6 +467,9 @@ def timeout_for_experiment(exp) -> int:
     name = getattr(exp, "name", "") or ""
     test = name.split("__", 1)[1] if "__" in name else name
     base = TEST_TIMEOUTS.get(test, DEFAULT_TIMEOUT)
+    # GEODMS_TEST_TIMEOUT_FACTOR multiplies every cap of a run, for a one-off run that is known to take longer (such as t407 with
+    # GEODMS_Overridable_Test_OriginStopsOnly=FALSE, whose chain step has 500 stop blocks instead of 37) or a slow machine.
+    base = int(base * float(os.environ.get("GEODMS_TEST_TIMEOUT_FACTOR", "1") or "1"))
     cmd = getattr(exp, "command", "") or ""
     if cmd.lstrip().lower().startswith("wsl"):
         base *= LINUX_TIMEOUT_FACTOR
@@ -1050,7 +1079,8 @@ def RunExperiments(experiments:list[Experiment]):
 
         # Sample performance
         geodms_logfile = exp.geodms_logfile
-        if os.path.exists(geodms_logfile): # always start with empty log
+        # A step that is no GeoDmsRun (a script such as UpdateAll.cmd of the network model, or a Python step) has no /L log.
+        if geodms_logfile and os.path.exists(geodms_logfile): # always start with empty log
             os.remove(geodms_logfile)
 
         # Per-step pre-clean: remove the stale output THIS step regenerates, before it
@@ -1125,7 +1155,7 @@ def RunExperiments(experiments:list[Experiment]):
         #  "read_bytes" / "write_bytes" stay out (per-sample deltas, not plotted).
         plot_series = ("cpu_percent", "cpu_curr_time", "memory_percent", "num_threads",
                        "rss", "vms", "total_read_bytes", "total_write_bytes")
-        if os.path.exists(geodms_logfile):
+        if geodms_logfile and os.path.exists(geodms_logfile):
             # All series in ONE step: they parse the same log, so they fail together --
             # and a partial set would feed the report's shared ColumnDataSource columns
             # of unequal length.
